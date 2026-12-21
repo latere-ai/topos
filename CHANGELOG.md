@@ -18,6 +18,7 @@ committed: the commit log already holds that.
 - **Deleting a session deletes the answers kept of it.** An answer kept for an `Idempotency-Key` can hold a message of the session. It now goes with the session, at a delete and at the end of its retention, so the key is free again. Answers written before this release go when they expire.
 - **A held wake is sent after a passing failure.** A wake or a trigger's message held while its session waited for a person was dropped when its one send failed, such as when the authorizer did not answer. It now stays held and is sent at the next minute, for the trigger's `maxAge` after the first failure.
 - **A trigger's message is sent once across a restart.** When `toposd` stopped, or its database failed, between sending a wake's or a trigger's message and recording it, the next pass sent the message again, or started a second session. `toposd` now finishes the firing it is at before it stops, and a firing whose message is already in a session's log is recorded and not sent again.
+- **A schedule changed while its trigger fires starts at once.** A trigger applied with a new schedule at the moment the old one fired took the old schedule's next time, up to a day or a week away. It now fires next at the new schedule's own time.
 
 ## v0.72.1 - 2026-12-11
 

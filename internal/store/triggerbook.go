@@ -320,11 +320,11 @@ func (b *TriggerBook) SetSpend(_ context.Context, id string, spend v1.TriggerSpe
 	return nil
 }
 
-func (b *TriggerBook) SetNextFire(_ context.Context, id string, at *time.Time) error {
+func (b *TriggerBook) SetNextFire(_ context.Context, id string, version int, at *time.Time) error {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	t, err := b.trigger(id)
-	if err != nil {
+	if err != nil || t.Version != version {
 		return err
 	}
 	t.NextFireAt = utcPtr(at)

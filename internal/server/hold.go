@@ -116,7 +116,7 @@ func (s *Server) release(ctx context.Context, owner string) error {
 			if err != nil {
 				return err
 			}
-			if err := s.o.Objects.SetNextFire(ctx, t.ID, at); err != nil && !errors.Is(err, store.ErrNotFound) {
+			if err := s.o.Objects.SetNextFire(ctx, t.ID, t.Version, at); err != nil && !errors.Is(err, store.ErrNotFound) {
 				return err
 			}
 		}

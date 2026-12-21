@@ -138,7 +138,7 @@ func TestATriggerBookWritesBeforeItChanges(t *testing.T) {
 	for name, call := range map[string]func() error{
 		"put":      func() error { return b.PutTrigger(ctx, next) },
 		"create":   func() error { return b.PutTrigger(ctx, bookTrigger("alice", "other")) },
-		"next":     func() error { return b.SetNextFire(ctx, tr.ID, &at) },
+		"next":     func() error { return b.SetNextFire(ctx, tr.ID, tr.Version, &at) },
 		"claim":    func() error { _, _, err := b.ClaimFiring(ctx, bookFiring(tr.ID, "d3")); return err },
 		"re-claim": func() error { _, _, err := b.ClaimFiring(ctx, bookFiring(tr.ID, "d2")); return err },
 		"record":   func() error { f := claimed; f.Outcome = OutcomeRefused; return b.RecordFiring(ctx, f, "") },

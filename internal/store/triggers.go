@@ -285,8 +285,10 @@ type Triggers interface {
 	// DueTriggers lists the unsuspended triggers whose next fire time is
 	// at or before at.
 	DueTriggers(ctx context.Context, at time.Time) ([]Trigger, error)
-	// SetNextFire moves a trigger's next fire time; nil fires nothing.
-	SetNextFire(ctx context.Context, id string, at *time.Time) error
+	// SetNextFire moves the next fire time of a trigger read at version;
+	// nil fires nothing. A trigger applied since, at a later version, keeps
+	// the fire time its apply stored, which at is not of.
+	SetNextFire(ctx context.Context, id string, version int, at *time.Time) error
 
 	// LeaseTrigger takes the trigger's lease for holder until until, or
 	// renews holder's own, and reports false while another holder's

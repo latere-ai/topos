@@ -183,19 +183,26 @@ func triggerSchedules(t *testing.T, f Factory) {
 	if list, err := st.DueTriggers(ctx, after); err != nil || len(list) != 2 || list[0].ID != due.ID || list[1].ID != later.ID {
 		t.Fatalf("due in an hour, soonest first: %+v, %v", list, err)
 	}
-	if err := st.SetNextFire(ctx, due.ID, &after); err != nil {
+	if err := st.SetNextFire(ctx, due.ID, due.Version, &after); err != nil {
 		t.Fatal(err)
 	}
 	if list, err := st.DueTriggers(ctx, now); err != nil || len(list) != 0 {
 		t.Fatalf("due after the move: %+v, %v", list, err)
 	}
-	if err := st.SetNextFire(ctx, due.ID, nil); err != nil {
+	// The fire time of a version an apply replaced moves nothing.
+	if err := st.SetNextFire(ctx, due.ID, due.Version+1, nil); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := st.Trigger(ctx, due.ID); err != nil || got.NextFireAt == nil || !got.NextFireAt.Equal(after) {
+		t.Fatalf("a move of another version's fire time: %+v, %v", got, err)
+	}
+	if err := st.SetNextFire(ctx, due.ID, due.Version, nil); err != nil {
 		t.Fatal(err)
 	}
 	if got, err := st.Trigger(ctx, due.ID); err != nil || got.NextFireAt != nil {
 		t.Fatalf("a cleared fire time: %+v, %v", got, err)
 	}
-	if err := st.SetNextFire(ctx, session.NewID(session.PrefixTrigger), &at); !errors.Is(err, store.ErrNotFound) {
+	if err := st.SetNextFire(ctx, session.NewID(session.PrefixTrigger), 1, &at); !errors.Is(err, store.ErrNotFound) {
 		t.Fatalf("the fire time of no trigger: %v", err)
 	}
 }

@@ -602,11 +602,11 @@ func (f *faultyTriggers) DueTriggers(ctx context.Context, at time.Time) ([]store
 	return f.Memory.DueTriggers(ctx, at)
 }
 
-func (f *faultyTriggers) SetNextFire(ctx context.Context, id string, at *time.Time) error {
+func (f *faultyTriggers) SetNextFire(ctx context.Context, id string, version int, at *time.Time) error {
 	if err := f.err("SetNextFire"); err != nil {
 		return err
 	}
-	return f.Memory.SetNextFire(ctx, id, at)
+	return f.Memory.SetNextFire(ctx, id, version, at)
 }
 
 func (f *faultyTriggers) LeaseTrigger(ctx context.Context, id, holder string, until time.Time) (bool, error) {
@@ -977,6 +977,43 @@ func TestAStopFinishesTheFiringAtHand(t *testing.T) {
 	r.tick()
 	if told := r.told(); len(told) != 2 || r.actor.sends != 2 {
 		t.Fatalf("after the next pass: %d sends, %v", r.actor.sends, told)
+	}
+}
+
+// applyingActor applies a new version of the trigger while its firing
+// starts, as its owner may at any moment.
+type applyingActor struct {
+	*fakeActor
+	apply func()
+}
+
+func (a *applyingActor) Start(ctx context.Context, st Start) (session.Session, error) {
+	a.apply()
+	return a.fakeActor.Start(ctx, st)
+}
+
+// TestAnApplyDuringAFiringKeepsItsFireTime: a schedule applied while the
+// trigger fires fires next at its own next time, not at the next time of
+// the schedule that was firing.
+func TestAnApplyDuringAFiringKeepsItsFireTime(t *testing.T) {
+	r := newRig(t)
+	spec := func(cron string) string {
+		return `{"agent":"agent_01J9Z3Q4W8KX6T0M2V5N7R1B3C","timeZone":"UTC","schedule":"` + cron + `","session":{"message":"Look.","policy":"new"},"skipIfActive":false,"maxAge":"1h","suspend":false}`
+	}
+	tr := r.put("daily", spec("0 9 * * *"))
+	r.clock.Advance(tr.NextFireAt.Sub(r.clock.Now()))
+	want := r.clock.Now().Add(5 * time.Minute)
+	r.engine.o.Actor = &applyingActor{r.actor, func() {
+		applied := tr
+		applied.Version, applied.Digest, applied.NextFireAt = 2, "sha256:2", &want
+		applied.Doc = []byte(strings.NewReplacer("0 9 * * *", "*/5 * * * *", `"version":1`, `"version":2`, "sha256:1", "sha256:2").Replace(string(tr.Doc)))
+		if err := r.objects.PutTrigger(t.Context(), applied); err != nil {
+			t.Fatal(err)
+		}
+	}}
+	r.tick()
+	if got, ok := r.stored(tr.ID); !ok || got.Version != 2 || got.NextFireAt == nil || !got.NextFireAt.Equal(want) {
+		t.Fatalf("the trigger applied while it fired fires next at %v, want %v", got.NextFireAt, want)
 	}
 }
 

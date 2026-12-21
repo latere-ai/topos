@@ -454,7 +454,7 @@ func (e *Engine) schedule(ctx context.Context, id string, now time.Time) error {
 			return err
 		}
 	}
-	return e.o.Store.SetNextFire(ctx, t.ID, at)
+	return e.o.Store.SetNextFire(ctx, t.ID, t.Version, at)
 }
 
 // spends reports whether firing f spends a one-shot trigger (spec 086):
@@ -656,7 +656,7 @@ func (e *Engine) recordFiring(ctx context.Context, t store.Trigger, spec v1.Trig
 		if after := trigger.NextTime(spec, f.Time); spec.Times != nil && after != nil && after.Before(*next) {
 			next = after
 		}
-		return e.o.Store.SetNextFire(ctx, t.ID, next)
+		return e.o.Store.SetNextFire(ctx, t.ID, t.Version, next)
 	}
 	// A trigger of listed times is spent by its latest time's firing alone.
 	if !once || !spends(f) || spec.Times != nil && !trigger.LastTime(spec, f.Time) {

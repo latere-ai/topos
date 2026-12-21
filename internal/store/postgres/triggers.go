@@ -187,8 +187,9 @@ func (s *Store) exec(ctx context.Context, id, what, sql string, args ...any) err
 	return nil
 }
 
-func (s *Store) SetNextFire(ctx context.Context, id string, at *time.Time) error {
-	return s.exec(ctx, id, "move the next fire time", `UPDATE triggers SET next_fire_at = $2 WHERE id = $1`, id, utc(at))
+func (s *Store) SetNextFire(ctx context.Context, id string, version int, at *time.Time) error {
+	return s.exec(ctx, id, "move the next fire time", `UPDATE triggers SET next_fire_at = CASE WHEN version = $2 THEN $3::timestamptz ELSE next_fire_at END WHERE id = $1`,
+		id, version, utc(at))
 }
 
 // LeaseTrigger takes the lease in one statement: the row is updated only
