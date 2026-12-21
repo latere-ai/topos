@@ -113,6 +113,6 @@ without a service, so turning a service on never asks a person more than
 the score did; the score's automatic verdicts are picked for review at
 the service's audit rate, so the rules' error rate is measured too.
 `decided_by` is `learned` only where the suggestion decided.
-`TOPOS_DECISIONS_SHADOW=true` is read as `shadow` for one release.
+`TOPOS_DECISIONS_SHADOW=true` was read as `shadow` until it was removed.
 Proved by `internal/decisions.TestLearnedDecidesWhereItHasEvidence`,
 `TestLearnedAuditsTheRules` and `internal/config.TestDecisions`.

@@ -10,6 +10,10 @@ committed: the commit log already holds that.
 
 ## Unreleased
 
+### Removed
+
+- **`TOPOS_DECISIONS_SHADOW` is no longer read.** Set `TOPOS_DECISIONS_MODE=shadow` in its place: an installation that sets only the old name decides in the default mode, `decide`.
+
 ### Fixed
 
 - **A remote runner keeps its session through a database error.** A renewal of a runner's lease that failed for a passing reason ended the runner's claim, while the store went on holding the session, so no runner could take it until `toposd` restarted. The claim now stands and the runner renews it again.
