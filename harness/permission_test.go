@@ -117,11 +117,46 @@ func TestStricterOrdersVerdicts(t *testing.T) {
 	}
 }
 
+// decided is a call's decision by the policy's own Decide and, for the
+// calls the rules settle, by the Settle a decision service's decider asks.
+func decided(t *testing.T, p Policy, tool, input, kind string, remembered ...string) Verdict {
+	t.Helper()
+	in, write := jsontext.Value(input), props(tools.EffectWrite)
+	risk := Score(tool, write, in, kind, nil)
+	d := p.Decide(tool, write, in, risk, kind, remembered)
+	s, ok := p.Settle(Call{Policy: p, Name: tool, Props: write, Input: in, MachineKind: kind, Remembered: remembered}, risk)
+	if ok && s.Verdict != d.Verdict {
+		t.Errorf("%s %s: Settle says %s, Decide %s", tool, input, s.Verdict, d.Verdict)
+	}
+	return d.Verdict
+}
+
+// TestACommandOfSeveralLines: a confirm pattern matches a command whatever
+// lines are around what it names, and an allow or a remembered pattern
+// matches no command with a second line, so neither list loosens.
+func TestACommandOfSeveralLines(t *testing.T) {
+	ask := Policy{Mode: ModeConfirm, AlwaysConfirm: []string{"bash(*git push*)"}}
+	for _, cmd := range []string{`git push origin main`, `git push origin main\n`, `cd repo\ngit push origin main`, `git push\necho done`} {
+		if v := decided(t, ask, "bash", `{"command":"`+cmd+`"}`, machine.KindCella); v != VerdictAsk {
+			t.Errorf("%q on always_confirm: %s", cmd, v)
+		}
+	}
+	allow := Policy{Mode: ModeConfirm, AlwaysAllow: []string{"bash(go test*)"}}
+	for cmd, want := range map[string]Verdict{`go test ./...`: VerdictAllow, `go test ./...\nmake deploy`: VerdictAsk} {
+		if v := decided(t, allow, "bash", `{"command":"`+cmd+`"}`, machine.KindHost); v != want {
+			t.Errorf("%q on always_allow: %s, want %s", cmd, v, want)
+		}
+		if v := decided(t, Policy{}, "bash", `{"command":"`+cmd+`"}`, machine.KindHost, "bash(go test*)"); v != want {
+			t.Errorf("%q remembered: %s, want %s", cmd, v, want)
+		}
+	}
+}
+
 func TestGlobRegexpQuotesItsText(t *testing.T) {
-	if !globRegexp("git status (short)?", false).MatchString("git status (short)x") {
+	if !globRegexp("git status (short)?", false, false).MatchString("git status (short)x") {
 		t.Fatal("a literal pattern with regexp characters")
 	}
-	if globRegexp("a.b", false).MatchString("axb") {
+	if globRegexp("a.b", false, false).MatchString("axb") {
 		t.Fatal("a dot matched any character")
 	}
 }

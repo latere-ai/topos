@@ -39,6 +39,13 @@ alone, as for a value your client does not know.
 A rule is named by what the rule says: a pattern is the organization's
 or the person's own text, never the call's input.
 
+A `*` in a pattern for `bash`, such as `bash(*git push*)`, matches any
+characters. On `always_confirm` it also matches a line break, so a
+command of several lines asks when one of the lines is on the list. On
+`always_allow` and in a remembered pattern it does not match a line
+break, so `bash(go test*)` does not allow a command that has a second
+line.
+
 ## Rule or learned
 
 Every value but `learned` is a rule: the same call under the same

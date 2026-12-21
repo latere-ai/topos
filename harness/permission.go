@@ -241,7 +241,7 @@ func memoryRisk() session.Risk {
 func (p Policy) decideMemory(name string, props tools.Properties, input jsontext.Value, machineKind string) Decision {
 	mode := ModeOn(p.Mode, machineKind)
 	readOnly := props.Effect == tools.EffectNone || props.Effect == tools.EffectRead
-	rule, listed := matchPattern(p.AlwaysConfirm, name, patternSubject(name, input))
+	rule, listed := matchPattern(p.AlwaysConfirm, name, patternSubject(name, input), true)
 	if slices.Contains(p.AlwaysConfirm, FeatureMemory) {
 		rule, listed = FeatureMemory, true
 	}
@@ -331,7 +331,7 @@ func (p Policy) Decide(name string, props tools.Properties, input jsontext.Value
 	if networked && mode != ModePlan && network.Verdict != VerdictAllow {
 		return network
 	}
-	if rule, ok := matchPattern(p.AlwaysConfirm, name, subject); ok {
+	if rule, ok := matchPattern(p.AlwaysConfirm, name, subject, true); ok {
 		if mode == ModePlan {
 			return Decision{Verdict: VerdictBlock, Reason: prompts.Text(prompts.CallPlanMode), DecidedBy: session.DecidedPlan}
 		}
@@ -364,10 +364,10 @@ func (p Policy) Decide(name string, props tools.Properties, input jsontext.Value
 	if networked {
 		return network
 	}
-	if rule, ok := matchPattern(p.AlwaysAllow, name, subject); ok {
+	if rule, ok := matchPattern(p.AlwaysAllow, name, subject, false); ok {
 		return Decision{Verdict: VerdictAllow, Reason: "on the always-allow list", DecidedBy: session.DecidedAlwaysAllow, Rule: rule}
 	}
-	if rule, ok := matchPattern(remembered, name, subject); ok {
+	if rule, ok := matchPattern(remembered, name, subject, false); ok {
 		return Decision{Verdict: VerdictAllow, Reason: "allowed earlier in this session", DecidedBy: session.DecidedRemembered, Rule: rule}
 	}
 	if machineKind == machine.KindCella && props.Effect == tools.EffectWrite {
@@ -400,8 +400,11 @@ func patternSubject(name string, input jsontext.Value) string {
 // matchPattern reports whether a call matches one of the patterns,
 // "<tool>" or "<tool>(<glob>)", and names the first that matched, which a
 // decision records as its rule. A pattern that names a thread tool by the
-// name it had before matches the tool's calls (spec 013).
-func matchPattern(patterns []string, name, subject string) (string, bool) {
+// name it had before matches the tool's calls (spec 013). lines lets a
+// wildcard match a newline, which the patterns that ask do and the ones
+// that allow do not: a command of several lines asks when any of it is on
+// always_confirm, and is allowed by no pattern written for one line.
+func matchPattern(patterns []string, name, subject string, lines bool) (string, bool) {
 	pathLike := name != "bash" && name != "web_fetch"
 	for _, p := range patterns {
 		tool, glob, hasGlob := strings.Cut(p, "(")
@@ -411,7 +414,7 @@ func matchPattern(patterns []string, name, subject string) (string, bool) {
 		if !hasGlob {
 			return p, true
 		}
-		if globRegexp(strings.TrimSuffix(glob, ")"), pathLike).MatchString(subject) {
+		if globRegexp(strings.TrimSuffix(glob, ")"), pathLike, lines).MatchString(subject) {
 			return p, true
 		}
 	}
@@ -420,9 +423,12 @@ func matchPattern(patterns []string, name, subject string) (string, bool) {
 
 // globRegexp compiles a pattern glob. For a path "*" stays within one
 // segment and "**" crosses segments; for a command or a domain "*"
-// matches any characters.
-func globRegexp(glob string, pathLike bool) *regexp.Regexp {
+// matches any characters, a newline among them only with lines.
+func globRegexp(glob string, pathLike, lines bool) *regexp.Regexp {
 	var b strings.Builder
+	if lines {
+		b.WriteString("(?s)")
+	}
 	b.WriteString("^")
 	for i := 0; i < len(glob); i++ {
 		switch {
