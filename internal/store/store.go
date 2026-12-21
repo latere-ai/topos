@@ -112,7 +112,9 @@ type Agents interface {
 	// DeleteAgent removes an agent and every version, each with its
 	// document and bundle, archived or not, and frees its name within
 	// its owner (spec 074); ErrNotFound answers an agent the store does
-	// not hold. The caller checks that no session of the agent is left.
+	// not hold. The caller checks that no session of the agent is left,
+	// and a store that keeps the sessions too answers ErrConflict for an
+	// agent that has one.
 	DeleteAgent(ctx context.Context, id string) error
 }
 

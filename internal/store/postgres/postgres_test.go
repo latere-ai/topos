@@ -258,6 +258,35 @@ func TestPutVersionHasOneWinnerAcrossReplicas(t *testing.T) {
 	}
 }
 
+// TestAnAgentWithASessionIsNotDeleted: the delete itself reads the
+// sessions, so one created after the caller looked keeps the agent and its
+// versions, and the agent goes once the session is gone.
+func TestAnAgentWithASessionIsNotDeleted(t *testing.T) {
+	st := fresh(t, Options{})
+	ctx := t.Context()
+	id := objstoretest.Apply(t, st, "alice", "reviewer", "one").Agent.Status.ID
+	sess := storetest.NewSession()
+	sess.Agent.ID = id
+	if err := st.Create(ctx, sess, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.DeleteAgent(ctx, id); !errors.Is(err, store.ErrConflict) {
+		t.Fatalf("the delete of an agent with a session: %v", err)
+	}
+	if a, err := st.Agent(ctx, id); err != nil || a.Latest != 1 {
+		t.Fatalf("the agent after a refused delete: %+v, %v", a, err)
+	}
+	if _, err := st.Version(ctx, id, 1); err != nil {
+		t.Fatalf("its version: %v", err)
+	}
+	if err := st.Delete(ctx, sess.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.DeleteAgent(ctx, id); err != nil {
+		t.Fatalf("the delete once the session is gone: %v", err)
+	}
+}
+
 func TestObjectCallsOnAClosedStoreReturnTheirErrors(t *testing.T) {
 	st := fresh(t, Options{})
 	r := objstoretest.Apply(t, st, "alice", "reviewer", "one")

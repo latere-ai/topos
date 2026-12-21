@@ -219,17 +219,26 @@ func (s *Store) Archive(ctx context.Context, id string, at time.Time) error {
 }
 
 // DeleteAgent removes the agent's versions and then its row in one
-// transaction, since agent_versions references agents.
+// transaction, since agent_versions references agents. The row goes only
+// when no session of the agent is left, which the delete itself reads:
+// one may have been created since the caller looked.
 func (s *Store) DeleteAgent(ctx context.Context, id string) error {
 	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		if _, err := tx.Exec(ctx, `DELETE FROM agent_versions WHERE agent_id = $1`, id); err != nil {
 			return fmt.Errorf("postgres: delete the versions of %s: %w", id, err)
 		}
-		tag, err := tx.Exec(ctx, `DELETE FROM agents WHERE id = $1`, id)
+		tag, err := tx.Exec(ctx, `DELETE FROM agents WHERE id = $1 AND NOT EXISTS (SELECT 1 FROM sessions WHERE agent_id = $1)`, id)
 		if err != nil {
 			return fmt.Errorf("postgres: delete agent %s: %w", id, err)
 		}
 		if tag.RowsAffected() == 0 {
+			var held bool
+			if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM agents WHERE id = $1)`, id).Scan(&held); err != nil {
+				return fmt.Errorf("postgres: read agent %s: %w", id, err)
+			}
+			if held {
+				return fmt.Errorf("%w: the agent %s has sessions; delete them first", store.ErrConflict, id)
+			}
 			return fmt.Errorf("%w: agent %s: %w", store.ErrNotFound, id, store.AgentTable.Check(store.AgentDeleted, store.AgentDeleted))
 		}
 		return nil
