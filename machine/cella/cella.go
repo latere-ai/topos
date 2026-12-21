@@ -19,6 +19,7 @@
 package cella
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -532,7 +533,7 @@ func (m *Machine) set(sb v1.Sandbox, created bool, restart *machine.Restart) {
 	m.restart = restart
 	m.mounts = slices.Clone(sb.Spec.Secrets)
 	m.workspace = sb.Spec.Workspace.Path
-	workdir := cmpOr(m.o.Workdir, sb.Spec.Workdir, m.workspace)
+	workdir := cmp.Or(m.o.Workdir, sb.Spec.Workdir, m.workspace)
 	m.info = machine.Info{Kind: machine.KindCella, ID: sb.Status.ID, Workdir: workdir, Environment: sb.Status.Environment,
 		OS: m.info.OS, Arch: m.info.Arch, Egress: string(sb.Spec.Network.Egress.Mode)}
 	own := []string{path.Join(m.o.Dir, "spill")}
@@ -543,7 +544,7 @@ func (m *Machine) set(sb v1.Sandbox, created bool, restart *machine.Restart) {
 		// the files a person attached, which are its roots, and never the
 		// helper itself.
 		m.info.Kind = machine.KindDevice
-		m.info.Sandbox = cmpOr(m.isolation, sb.Status.Isolation)
+		m.info.Sandbox = cmp.Or(m.isolation, sb.Status.Isolation)
 		if m.host != nil {
 			m.info.OS, m.info.Arch = m.host.OS, m.host.Arch
 		}
@@ -555,15 +556,6 @@ func (m *Machine) set(sb v1.Sandbox, created bool, restart *machine.Restart) {
 			m.roots = append(m.roots, r)
 		}
 	}
-}
-
-func cmpOr(values ...string) string {
-	for _, v := range values {
-		if v != "" {
-			return v
-		}
-	}
-	return ""
 }
 
 // reasonOutOfMemory is the reason Cella gives a sandbox whose container
@@ -610,7 +602,7 @@ func (m *Machine) running(ctx context.Context, sb v1.Sandbox) (v1.Sandbox, *mach
 		case "Running":
 			return sb, restart, nil
 		case "Failed":
-			reason := cmpOr(sb.Status.Reason, "no reason given")
+			reason := cmp.Or(sb.Status.Reason, "no reason given")
 			if restart != nil {
 				return sb, nil, fmt.Errorf("%w: %s: %s", errFailedAgain, m.name, reason)
 			}

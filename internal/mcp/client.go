@@ -12,6 +12,7 @@ package mcp
 import (
 	"bufio"
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
@@ -66,7 +67,7 @@ type NotConnected struct {
 }
 
 func (e *NotConnected) Error() string {
-	return "the connection is not connected: " + cmpOr(e.Reason, "no reason given")
+	return "the connection is not connected: " + cmp.Or(e.Reason, "no reason given")
 }
 
 // RPCError is a JSON-RPC error the server answered.
@@ -441,13 +442,6 @@ func closeBody(resp *http.Response) {
 		_, _ = io.CopyN(io.Discard, resp.Body, 4<<10)
 	}
 	_ = resp.Body.Close()
-}
-
-func cmpOr(a, b string) string {
-	if a != "" {
-		return a
-	}
-	return b
 }
 
 // headerValue is a value as a header of the transport carries it: as it

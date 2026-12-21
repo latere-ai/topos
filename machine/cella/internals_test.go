@@ -166,9 +166,6 @@ func TestSmallPieces(t *testing.T) {
 			t.Errorf("duration(%s) = %s", in, got)
 		}
 	}
-	if cmpOr("", "") != "" || cmpOr("", "b", "c") != "b" {
-		t.Error("cmpOr")
-	}
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 	if err := sleep(ctx, time.Hour); !errors.Is(err, context.Canceled) {

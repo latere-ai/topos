@@ -5,6 +5,7 @@ package mcp
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/base64"
 	"encoding/json/jsontext"
@@ -176,7 +177,7 @@ func (t *tool) Run(ctx context.Context, c tools.Call) (tools.Result, error) {
 	var nc *NotConnected
 	switch {
 	case errors.As(err, &nc):
-		text := prompts.Render(prompts.CallNotConnected, prompts.Data{"Title": conn.Title, "Reason": cmpOr(nc.Reason, "not connected")})
+		text := prompts.Render(prompts.CallNotConnected, prompts.Data{"Title": conn.Title, "Reason": cmp.Or(nc.Reason, "not connected")})
 		if nc.Reason == ReasonKeptApart {
 			text = prompts.Render(prompts.CallKeptApart, prompts.Data{"Title": conn.Title})
 		}

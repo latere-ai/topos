@@ -5,6 +5,7 @@ package cella
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -109,7 +110,7 @@ func (m *Machine) deviceRunning(ctx context.Context, sb v1.Sandbox) (v1.Sandbox,
 		switch {
 		case sb.Status.Phase == "Failed" && (sb.Status.Reason == v1.ReasonHostRefused || sb.Status.Reason == v1.ReasonHostTimeout):
 			c, _ := hostApproval(sb)
-			r := &machine.Refused{Environment: m.o.Environment, Detail: cmpOr(c.Message, sb.Status.Reason), Timeout: sb.Status.Reason == v1.ReasonHostTimeout}
+			r := &machine.Refused{Environment: m.o.Environment, Detail: cmp.Or(c.Message, sb.Status.Reason), Timeout: sb.Status.Reason == v1.ReasonHostTimeout}
 			if _, err := m.c.Delete(ctx, client.KindSandbox, sb.Status.ID); err != nil && client.CodeOf(err) != "not_found" {
 				return sb, nil, errors.Join(r, refused("delete the refused sandbox "+m.name, err))
 			}

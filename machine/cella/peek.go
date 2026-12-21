@@ -4,6 +4,7 @@
 package cella
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"io"
@@ -52,7 +53,7 @@ func Peek(ctx context.Context, o Options) (machine.FileReader, error) {
 	if ws == "" {
 		return nil, fmt.Errorf("%w: the sandbox %s names no workspace", ErrUnavailable, name)
 	}
-	return &peek{c: c, name: name, id: sb.Status.ID, workspace: ws, workdir: cmpOr(o.Workdir, sb.Spec.Workdir, ws)}, nil
+	return &peek{c: c, name: name, id: sb.Status.ID, workspace: ws, workdir: cmp.Or(o.Workdir, sb.Spec.Workdir, ws)}, nil
 }
 
 // peek is a running sandbox's workspace, read through the file routes.
