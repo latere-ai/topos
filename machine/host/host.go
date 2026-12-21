@@ -516,7 +516,7 @@ func reportedDir(path string) (string, error) {
 }
 
 type stream struct {
-	out  *os.File
+	out  *machine.Pipe
 	done chan struct{}
 	res  machine.ExecResult
 	err  error
@@ -549,12 +549,12 @@ func (s *stream) Read(p []byte) (int, error) {
 // which reads it alone from then on.
 func (s *stream) stop() error {
 	s.moved.Store(true)
-	if err := s.out.SetReadDeadline(time.Now()); err != nil {
+	if err := s.out.File.SetReadDeadline(time.Now()); err != nil {
 		return fmt.Errorf("machine: stop reading the command's output: %w", err)
 	}
 	s.reading.Lock()
 	defer s.reading.Unlock()
-	if err := s.out.SetReadDeadline(time.Time{}); err != nil {
+	if err := s.out.File.SetReadDeadline(time.Time{}); err != nil {
 		return fmt.Errorf("machine: hand the command's output to its job log: %w", err)
 	}
 	return nil
@@ -641,15 +641,18 @@ func (h *Host) start(ctx context.Context, r machine.ExecRequest) (*stream, error
 	if err := g.started(cmd); err != nil {
 		return nil, errors.Join(err, cmd.Process.Kill(), reap(cmd), closePipes(), g.close(), cleanup())
 	}
-	s := &stream{out: outR, done: make(chan struct{})}
+	s := &stream{out: &machine.Pipe{File: outR}, done: make(chan struct{})}
 	werr := outW.Close()
+	pipes := []*machine.Pipe{s.out}
 	var dirOut chan string
 	if dirW != nil {
 		werr = errors.Join(werr, dirW.Close())
 		dirOut = make(chan string, 1)
+		dir := &machine.Pipe{File: dirR}
+		pipes = append(pipes, dir)
 		go func() {
-			b, err := io.ReadAll(io.LimitReader(dirR, 1<<16))
-			if cerr := dirR.Close(); err == nil {
+			b, err := io.ReadAll(io.LimitReader(dir, 1<<16))
+			if cerr := dir.Close(); err == nil {
 				err = cerr
 			}
 			if err != nil {
@@ -668,6 +671,9 @@ func (h *Host) start(ctx context.Context, r machine.ExecRequest) (*stream, error
 			// waited for: the directory pipe's reader ends with it.
 			s.err = errors.Join(werr, h.adopt(s, cmd, g, mv, cleanup))
 			return
+		}
+		for _, p := range pipes {
+			s.err = errors.Join(s.err, p.Exited())
 		}
 		if dirOut != nil {
 			s.res.Dir = <-dirOut
@@ -692,8 +698,9 @@ type move struct {
 }
 
 // wait waits for the shell and ends its group when the timeout passes,
-// when ctx ends, and once the shell has exited, so a stray child cannot
-// hold the output open. With grace positive, a command still running
+// when ctx ends, and once the shell has exited, so a child left in the
+// group cannot hold the output open; one that left the group holds it for
+// machine.DrainGrace. With grace positive, a command still running
 // after grace whose group listens on a server port is moved instead
 // (spec 045), and once now is closed, a command still running is moved
 // whatever it listens on (spec 098): wait returns at once with the move,

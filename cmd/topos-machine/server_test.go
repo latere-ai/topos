@@ -26,8 +26,9 @@ import (
 )
 
 // TestMain runs the test binary as the helper's log pump, which the run
-// mode starts from its own executable, the test binary in a test, and as
-// a listener a test's command starts.
+// mode starts from its own executable, the test binary in a test, as a
+// listener a test's command starts, and as a command that leaves a daemon
+// behind.
 func TestMain(m *testing.M) {
 	if len(os.Args) > 1 {
 		switch os.Args[1] {
@@ -35,6 +36,8 @@ func TestMain(m *testing.M) {
 			os.Exit(run(context.Background(), os.Args[1:], os.Stdin, os.Stdout, os.Stderr))
 		case "test-listen":
 			os.Exit(listen(os.Args[2]))
+		case "test-detach":
+			os.Exit(detach(os.Args[2]))
 		}
 	}
 	os.Exit(m.Run())

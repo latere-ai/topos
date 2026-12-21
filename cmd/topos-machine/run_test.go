@@ -13,9 +13,12 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"reflect"
+	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -278,6 +281,70 @@ func TestRunEndsTheProcessGroup(t *testing.T) {
 	}
 	if time.Since(begun) > 10*time.Second {
 		t.Errorf("a stray child held the output for %s", time.Since(begun))
+	}
+}
+
+// detach starts a process in a session of its own that outlives this one
+// and holds every descriptor this one has, as a daemon a command starts
+// does, and writes its pid to the file pid.
+func detach(pid string) int {
+	cmd := exec.Command("/bin/sleep", "60")
+	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	if err := cmd.Start(); err != nil {
+		fmt.Println(err)
+		return 1
+	}
+	if err := os.WriteFile(pid, []byte(strconv.Itoa(cmd.Process.Pid)), 0o600); err != nil {
+		fmt.Println(err)
+		return 1
+	}
+	return 0
+}
+
+// TestRunReturnsBesideADaemon: a process that left the command's group
+// keeps the output and the directory's descriptor open past the shell's
+// exit, and the run still ends, with what the shell wrote and the
+// directory it ended in.
+func TestRunReturnsBesideADaemon(t *testing.T) {
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, redirect := range map[string]string{"output inherited": "", "output redirected": " >/dev/null 2>&1 </dev/null"} {
+		t.Run(name, func(t *testing.T) {
+			pidFile := filepath.Join(t.TempDir(), "daemon.pid")
+			t.Cleanup(func() {
+				b, err := os.ReadFile(pidFile)
+				if err != nil {
+					t.Error(err)
+					return
+				}
+				pid, err := strconv.Atoi(string(b))
+				if err != nil {
+					t.Error(err)
+					return
+				}
+				if err := syscall.Kill(pid, syscall.SIGKILL); err != nil && !errors.Is(err, syscall.ESRCH) {
+					t.Error(err)
+				}
+			})
+			d := drive(t, t.Context(), "-report-dir", "-dir", dir, "-timeout", "30s", "--", "'"+exe+"' test-detach '"+pidFile+"'"+redirect+"; echo started")
+			d.started(t)
+			d.send(t, frameEOF, "")
+			begun := time.Now()
+			frames, _ := d.rest(t)
+			if took := time.Since(begun); took > 20*time.Second {
+				t.Fatalf("the run ended after %s", took)
+			}
+			if out, final, exit := outcome(t, frames); out != "started\n" || final != dir || exit.Code != 0 || exit.TimedOut {
+				t.Fatalf("output %q, directory %q, exit %+v", out, final, exit)
+			}
+		})
 	}
 }
 

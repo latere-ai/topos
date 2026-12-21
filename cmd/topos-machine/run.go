@@ -112,8 +112,9 @@ func runCommand(ctx context.Context, args []string, stdin io.Reader, stdout, std
 // output, the write end of its input, and the read end of descriptor 3.
 type command struct {
 	cmd  *exec.Cmd
-	out  *os.File
+	out  *machine.Pipe
 	in   *os.File
+	dir  *machine.Pipe
 	dirs chan string
 	// remove deletes the script's file, for a script too long to be the
 	// shell's argument.
@@ -167,13 +168,13 @@ func start(ctx context.Context, dir, script string, report bool) (*command, erro
 	}
 	// The child holds its own ends now; the helper keeps the other ones.
 	errs := []error{outW.Close(), inR.Close()}
-	c := &command{cmd: cmd, out: outR, in: inW, remove: remove}
+	c := &command{cmd: cmd, out: &machine.Pipe{File: outR}, in: inW, remove: remove}
 	if dirW != nil {
 		errs = append(errs, dirW.Close())
-		c.dirs = make(chan string, 1)
+		c.dir, c.dirs = &machine.Pipe{File: dirR}, make(chan string, 1)
 		go func() {
-			b, rerr := io.ReadAll(io.LimitReader(dirR, 1<<16))
-			if cerr := dirR.Close(); rerr == nil {
+			b, rerr := io.ReadAll(io.LimitReader(c.dir, 1<<16))
+			if cerr := c.dir.Close(); rerr == nil {
 				rerr = cerr
 			}
 			if rerr != nil {
@@ -275,6 +276,16 @@ func (c *command) pump(out *frameWriter, cancel func()) error {
 	}
 }
 
+// exited ends the wait for the output and the final directory: the shell
+// has exited, and a process that left its group may hold both open.
+func (c *command) exited() error {
+	err := c.out.Exited()
+	if c.dir != nil {
+		err = errors.Join(err, c.dir.Exited())
+	}
+	return err
+}
+
 // finalDir is the shell's final directory, or empty when none was asked
 // for or the shell did not reach its exit.
 func (c *command) finalDir() string {
@@ -298,7 +309,8 @@ type server struct {
 
 // wait waits for the shell and kills its process group when the timeout
 // passes, when the command is canceled, and once the shell has exited,
-// so a stray child cannot hold the output open. It is the host machine's
+// so a child left in the group cannot hold the output open; one that left
+// the group holds it for machine.DrainGrace. It is the host machine's
 // wait. With a server grace, a command still running after it whose
 // group listens on a server port is moved to the background instead, and
 // once now is closed, a command still running is moved whatever it
@@ -389,7 +401,7 @@ waiting:
 			res.ServerErr, now = err.Error(), nil
 		}
 	}
-	kerr = errors.Join(kerr, signalGroup(pgid, syscall.SIGKILL), c.closeInput(), c.remove())
+	kerr = errors.Join(kerr, signalGroup(pgid, syscall.SIGKILL), c.exited(), c.closeInput(), c.remove())
 	res.Code = c.cmd.ProcessState.ExitCode()
 	var ee *exec.ExitError
 	if werr != nil && !errors.As(werr, &ee) {
@@ -422,12 +434,12 @@ func (c *command) handOver(ctx context.Context, srv server, pgid int) (log strin
 		return drop(fmt.Errorf("machine: find the helper for the job's log pump: %w", err))
 	}
 	c.handing.Store(true)
-	if err := c.out.SetReadDeadline(time.Now()); err != nil {
+	if err := c.out.File.SetReadDeadline(time.Now()); err != nil {
 		c.handing.Store(false)
 		return drop(fmt.Errorf("machine: stop reading the command's output: %w", err))
 	}
 	perr := <-c.pumped
-	derr := c.out.SetReadDeadline(time.Time{})
+	derr := c.out.File.SetReadDeadline(time.Time{})
 	if !errors.Is(perr, errHandedOver) || derr != nil {
 		// The pump ended on its own, at the output's end or a frame it
 		// could not send, and its end is the command's to report; or the
@@ -443,7 +455,7 @@ func (c *command) handOver(ctx context.Context, srv server, pgid int) (log strin
 	// The log pump outlives the helper that starts it, and so its
 	// context.
 	p := exec.CommandContext(context.WithoutCancel(ctx), exe, "pump", "-job", strconv.Itoa(pgid))
-	p.Stdin, p.Stdout, p.Stderr = c.out, f, f
+	p.Stdin, p.Stdout, p.Stderr = c.out.File, f, f
 	p.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	if err := p.Start(); err != nil {
 		c.handing.Store(false)
