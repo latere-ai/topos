@@ -79,9 +79,13 @@ func TestADaemonACommandLeftHoldsNoCall(t *testing.T) {
 					t.Error(err)
 				}
 			})
+			// A test binary built for coverage reports a missing GOCOVERDIR in
+			// its output, which is the command's here.
+			env := map[string]string{"GOCOVERDIR": t.TempDir()}
 			start := time.Now()
 			res := run(t, f.h, machine.ExecRequest{
 				Command:   machine.ShellQuote(exe) + " " + detachArg + " " + machine.ShellQuote(pidFile) + redirect + "; cd sub; echo started",
+				Env:       env,
 				ReportDir: true, Timeout: 30 * time.Second,
 			})
 			if took := time.Since(start); took > 20*time.Second {

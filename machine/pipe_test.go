@@ -64,7 +64,7 @@ func TestAPipeHeldOpenEndsAfterTheShell(t *testing.T) {
 	if took := time.Since(start); took > 20*DrainGrace {
 		t.Fatalf("the pipe ended after %s", took)
 	}
-	if n, err := p.Read(buf); n != 0 || err != io.EOF {
+	if n, err := p.Read(buf); n != 0 || !errors.Is(err, io.EOF) {
 		t.Fatalf("a read past the end: %d, %v", n, err)
 	}
 }
@@ -130,7 +130,7 @@ func TestAPipeReadToItsEnd(t *testing.T) {
 	if err := p.Exited(); err != nil {
 		t.Fatalf("the shell's exit after the close: %v", err)
 	}
-	if _, err := p.Read(make([]byte, 1)); err == nil || err == io.EOF {
+	if _, err := p.Read(make([]byte, 1)); err == nil || errors.Is(err, io.EOF) {
 		t.Fatalf("a read of a closed pipe: %v", err)
 	}
 }
