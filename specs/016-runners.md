@@ -138,6 +138,7 @@ runner can find is tool calls with no result, the fold's `Open` list
 | a `question` call ([[039-questions]]) | renders its result from what closed it, an answer, a person's message or an interrupt; with nothing that closed it, keeps an attended session waiting and answers it at once in one nobody attends. The call has no effect outside the log, so it is never closed `unknown_effect` |
 | confirmed `allow`, and no `session.status` `running` after the confirmation but the resuming runner's own claim | runs it: no runner started it; one that another claim follows is closed `unknown_effect` |
 | a tool whose `repeatable` is true (`memory_sync`, [[020-memory-stores]]) | runs it again |
+| verdict block, or a call of the step's message that no `agent.tool_use` records, in a log written before a step's refusals were in its batch | answers it `blocked` or `canceled`; it never ran |
 | anything else | appends `tool.result` with outcome `unknown_effect` and the text `The runner stopped while this call ran. Its effects are unknown; inspect the machine before repeating it.` |
 
 No call without a result is ever run a second time except a repeatable

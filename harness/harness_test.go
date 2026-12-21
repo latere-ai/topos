@@ -815,6 +815,109 @@ func TestResumeClosesACallWithNoResult(t *testing.T) {
 	}
 }
 
+// TestAStepAndItsRefusedCallsAreOneBatch: the answer of a call the step
+// refused is in the batch that appends the step, so a log that ends right
+// after it holds an answer or a record of each of its calls.
+func TestAStepAndItsRefusedCallsAreOneBatch(t *testing.T) {
+	e := setup(t, nil)
+	ctx := t.Context()
+	e.stub.Script(model,
+		reply(ir.StopToolUse, call("toolu_bad", "nosuchtool", `{}`), call("toolu_ok", "echo", `{"text":"a"}`)),
+		reply(ir.StopEndTurn, text("ok")),
+	)
+	e.send(ctx, "Go.")
+	var steps [][]session.Type
+	log := hookedLog{e.log, func(batch []session.Event) {
+		var types []session.Type
+		for _, ev := range batch {
+			types = append(types, ev.Type)
+		}
+		if slices.Contains(types, session.TypeAgentMessage) {
+			steps = append(steps, types)
+		}
+	}}
+	s, err := e.store.Get(ctx, e.s.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	evs, err := e.store.Events(ctx, e.s.ID, 1, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.h.RunTurn(ctx, s, evs, log); err != nil {
+		t.Fatal(err)
+	}
+	want := []session.Type{session.TypeModelRequest, session.TypeAgentMessage, session.TypeAgentToolUse, session.TypeToolResult}
+	if len(steps) != 2 || !slices.Equal(steps[0], want) {
+		t.Fatalf("the steps' batches are %v, the first want %v", steps, want)
+	}
+}
+
+// TestResumeAnswersARefusedCallThatLostItsAnswer: a log that ends between
+// a step and the answers of the calls the step refused is continued. A
+// call nothing records is answered as one that never ran, one the rules
+// blocked as blocked, neither runs, and the next request holds a result
+// for every call.
+func TestResumeAnswersARefusedCallThatLostItsAnswer(t *testing.T) {
+	e := setup(t, nil)
+	reading := &fakeTool{name: "reading", props: tools.Properties{Effect: tools.EffectRead, Repeatable: true}}
+	if err := e.cfg.Tools.AddBuiltin(reading); err != nil {
+		t.Fatal(err)
+	}
+	ctx := t.Context()
+	var blocks []lux.Block
+	for id, name := range map[string]string{"toolu_bad": "nosuchtool", "toolu_blocked": "reading", "toolu_ok": "echo"} {
+		blocks = append(blocks, lux.Block{Type: ir.BlockToolUse, ToolUse: &lux.ToolUse{ID: id, Name: name, Args: jsontext.Value(`{}`)}})
+	}
+	step := []session.Event{}
+	for _, ev := range []struct {
+		typ     session.Type
+		payload any
+	}{
+		{session.TypeAgentMessage, session.AgentMessage{Message: lux.Message{Role: ir.RoleAssistant, Blocks: blocks}, StopReason: ir.StopToolUse}},
+		{session.TypeAgentToolUse, session.AgentToolUse{ToolUseID: "toolu_blocked", Name: "reading", Input: jsontext.Value(`{}`), Verdict: string(VerdictBlock), Reason: "not here", Repeatable: true}},
+		{session.TypeAgentToolUse, session.AgentToolUse{ToolUseID: "toolu_ok", Name: "echo", Input: jsontext.Value(`{}`), Verdict: string(VerdictAllow)}},
+		{session.TypeToolResult, session.ToolResult{ToolUseID: "toolu_ok", Outcome: tools.OutcomeOK, Content: []lux.Block{{Type: ir.BlockText, Text: "echo"}}}},
+	} {
+		got, err := session.NewEvent(ev.typ, ev.payload, t0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		step = append(step, got)
+	}
+	e.send(ctx, "Go.")
+	e.appendEvents(ctx, step...)
+	e.send(ctx, "Are you there?")
+	e.stub.Script(model, luxstub.Reply{Response: ir.Response{Model: model, Blocks: []ir.Block{text("Yes.")}, StopReason: ir.StopEndTurn}, Expect: func(r *ir.Request) error {
+		answered := map[string]bool{}
+		for _, m := range r.Messages {
+			for _, b := range m.Blocks {
+				if b.ToolResult != nil {
+					answered[b.ToolResult.ToolUseID] = true
+				}
+			}
+		}
+		if len(answered) != 3 {
+			return fmt.Errorf("the request answers %v of three calls", answered)
+		}
+		return nil
+	}})
+	if out := e.turn(ctx); out.StopReason != session.StopEndTurn || len(reading.ran()) != 0 {
+		t.Fatalf("outcome %+v, ran %v", out, reading.ran())
+	}
+	outcomes := map[string]string{}
+	for _, ev := range e.events(ctx, session.TypeToolResult) {
+		var res session.ToolResult
+		if err := ev.Decode(&res); err != nil {
+			t.Fatal(err)
+		}
+		outcomes[res.ToolUseID] = res.Outcome
+	}
+	if outcomes["toolu_bad"] != tools.OutcomeCanceled || outcomes["toolu_blocked"] != tools.OutcomeBlocked || len(outcomes) != 3 {
+		t.Fatalf("outcomes %v", outcomes)
+	}
+}
+
 func TestClientToolsWaitForTheirResult(t *testing.T) {
 	e := setup(t, nil)
 	client := &fakeTool{name: "pick_color", props: tools.Properties{Client: true, Effect: tools.EffectNone}}

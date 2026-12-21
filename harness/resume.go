@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"latere.ai/x/pkg/llmdialect/ir"
+	"latere.ai/x/pkg/llmdialect/lux"
 
 	"latere.ai/x/topos/session"
 )
@@ -96,6 +97,49 @@ func openCalls(log []session.Event, thread string) []pendingCall {
 		}
 	}
 	return open
+}
+
+// unrecorded are the calls of the thread's messages that no
+// agent.tool_use records and no result answers: calls refused before they
+// were decided, in a step whose log ends before their answers. A message
+// cut off at the output limit is passed over, since the fold leaves its
+// calls out.
+func unrecorded(log []session.Event, thread string) []lux.ToolUse {
+	known := map[string]bool{}
+	var messages []session.AgentMessage
+	for _, e := range log {
+		if e.Subagent != thread {
+			continue
+		}
+		if id := e.Answers(); id != "" {
+			known[id] = true
+		}
+		if e.Redacted() {
+			continue
+		}
+		switch e.Type {
+		case session.TypeAgentToolUse:
+			var p session.AgentToolUse
+			if e.Decode(&p) == nil {
+				known[p.ToolUseID] = true
+			}
+		case session.TypeAgentMessage:
+			var p session.AgentMessage
+			if e.Decode(&p) == nil && !p.Truncated {
+				messages = append(messages, p)
+			}
+		}
+	}
+	var out []lux.ToolUse
+	for _, m := range messages {
+		for _, b := range m.Message.Blocks {
+			if b.Type == ir.BlockToolUse && b.ToolUse != nil && !known[b.ToolUse.ID] {
+				known[b.ToolUse.ID] = true
+				out = append(out, *b.ToolUse)
+			}
+		}
+	}
+	return out
 }
 
 // note is the text of a message that denied a call, which the call's

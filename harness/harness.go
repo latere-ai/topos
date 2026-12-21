@@ -793,12 +793,25 @@ func (t *turn) resume(ctx context.Context) error {
 	if err := t.settleApprovals(ctx, &w); err != nil {
 		return err
 	}
+	// A log that ends between a step and the answer of a call the step
+	// refused holds a call nothing records: it never ran, and it is
+	// answered so, since no request that shows it unanswered is taken.
+	for _, u := range unrecorded(t.events(), t.thread) {
+		t.repeats.made(u.ID, u.Name, []byte(u.Args))
+		if err := t.result(ctx, u.ID, tools.Text(tools.OutcomeCanceled, prompts.Text(prompts.CallCanceled)), 0); err != nil {
+			return err
+		}
+	}
 	open := openCalls(t.events(), t.thread)
 	var run, threads []pendingCall
 	interrupted := false
 	for _, c := range open {
 		t.repeats.made(c.use.ToolUseID, c.use.Name, c.use.Input)
 		switch {
+		case c.use.Verdict == string(VerdictBlock):
+			if err := t.result(ctx, c.use.ToolUseID, tools.Text(tools.OutcomeBlocked, c.use.Reason), 0); err != nil {
+				return err
+			}
 		case c.use.Client:
 			w.result = true
 		case isQuestion(c.use):
@@ -1579,8 +1592,10 @@ type stayed struct{ why string }
 func (s *stayed) Error() string { return "harness: the turn stayed on its model: " + s.why }
 
 // commitStep is commit point one and what follows it: model.request,
-// agent.message and the agent.tool_use of every valid call are durable
-// before any call runs.
+// agent.message, the agent.tool_use of every valid call and the answer of
+// every call the step refused are durable before any call runs. They are
+// one batch, so a log holds no call that nothing records and nothing
+// answers, which a provider refuses to read.
 func (t *turn) commitStep(ctx context.Context, res models.Result, si sendInfo) error {
 	mrEvent, err := t.modelRequest(ctx, res, si, "ok")
 	if err != nil {
@@ -1625,13 +1640,15 @@ func (t *turn) commitStep(ctx context.Context, res models.Result, si sendInfo) e
 		return err
 	}
 	batch = append(batch, extra...)
-	if err := t.commit(ctx, batch...); err != nil {
-		return err
-	}
 	for _, a := range answered {
-		if err := t.result(ctx, a.id, a.res, 0); err != nil {
+		evs, err := t.resultEvents(a.id, a.res, 0)
+		if err != nil {
 			return err
 		}
+		batch = append(batch, evs...)
+	}
+	if err := t.commit(ctx, batch...); err != nil {
+		return err
 	}
 	// A call the rules blocked is a refusal, which may reach a limit of
 	// the session's refusals (spec 101).
@@ -1803,7 +1820,7 @@ type stepPlan struct {
 
 // plan validates, scores and decides each call of the response. Valid
 // calls get an agent.tool_use for the batch; invalid and blocked ones an
-// answer appended after it. A call whose arguments were not JSON is
+// answer after it in the batch. A call whose arguments were not JSON is
 // validated against the text the model sent, not the {} the log holds
 // for it, so its answer names what was wrong, and the call the output
 // limit, limit tokens, cut off is answered as cut.
@@ -2379,26 +2396,36 @@ func settle(ctx context.Context, res tools.Result, err error) tools.Result {
 	return res
 }
 
-// result appends one tool.result, commit point two. Every answer of a
-// call passes here, whether the call ran or was refused before it was
-// decided, so a call made again unchanged after an error is told here
-// (repeated).
+// result appends one call's tool.result and what follows it, commit
+// point two.
 func (t *turn) result(ctx context.Context, id string, res tools.Result, dur time.Duration) error {
-	res, err := t.repeated(id, res)
+	batch, err := t.resultEvents(id, res, dur)
 	if err != nil {
 		return err
+	}
+	return t.commit(context.WithoutCancel(ctx), batch...)
+}
+
+// resultEvents are one call's tool.result and the events that follow it.
+// Every answer of a call passes here, whether the call ran or was refused
+// before it was decided, so a call made again unchanged after an error is
+// told here (repeated).
+func (t *turn) resultEvents(id string, res tools.Result, dur time.Duration) ([]session.Event, error) {
+	res, err := t.repeated(id, res)
+	if err != nil {
+		return nil, err
 	}
 	p := session.ToolResult{ToolUseID: id, Content: res.Content, IsError: res.IsError(), Outcome: res.Outcome, DurationMS: dur.Milliseconds(), Spill: res.Spill, CostUSDMicro: res.CostUSDMicro}
 	if res.Meta != nil {
 		b, err := session.Marshal(res.Meta)
 		if err != nil {
-			return fmt.Errorf("harness: encode the result's meta: %w", err)
+			return nil, fmt.Errorf("harness: encode the result's meta: %w", err)
 		}
 		p.Meta = b
 	}
 	e, err := t.event(session.TypeToolResult, p)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	batch := []session.Event{e}
 	// A connection the call found not connected follows its result, for a
@@ -2408,7 +2435,7 @@ func (t *turn) result(ctx context.Context, id string, res tools.Result, dur time
 		req.ToolUseID = id
 		then, err := t.event(session.TypeConnectionRequested, req)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		batch = append(batch, then)
 	}
@@ -2419,7 +2446,7 @@ func (t *turn) result(ctx context.Context, id string, res tools.Result, dur time
 		set.ToolUseID = id
 		then, err := t.event(session.TypeWakeSet, set)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		batch = append(batch, then)
 	}
@@ -2428,9 +2455,9 @@ func (t *turn) result(ctx context.Context, id string, res tools.Result, dur time
 		cleared.ToolUseID = id
 		then, err := t.event(session.TypeWakeCleared, cleared)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		batch = append(batch, then)
 	}
-	return t.commit(context.WithoutCancel(ctx), batch...)
+	return batch, nil
 }
