@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Latere AI
 // SPDX-License-Identifier: Apache-2.0
 
-package runner
+package checkpoint
 
 import (
 	"context"
@@ -50,7 +50,7 @@ func TestARepositorysVisibilityIsWhatAReadWithNoCredentialFinds(t *testing.T) {
 	} {
 		var seen []machine.ExecRequest
 		m := &probed{res: c.res, err: c.err, seen: &seen}
-		if got := visibility(ctx, m, c.url); got != c.want {
+		if got := Visibility(ctx, m, c.url, nil); got != c.want {
 			t.Errorf("%s: %q, want %q", c.name, got, c.want)
 		}
 		if strings.HasPrefix(c.url, "file:") {

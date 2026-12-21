@@ -202,7 +202,7 @@ func (c *Checkpointer) Take(ctx context.Context, turn int, previous string) (ses
 // again without it to a repository that takes no push options.
 func (c *Checkpointer) keep(ctx context.Context, commit string) bool {
 	env, err := c.repo(ctx)
-	if err != nil || !c.private(ctx, env) {
+	if err != nil || Visibility(ctx, c.Machine, c.Remote, env) != session.VisibilityPrivate {
 		return false
 	}
 	target := quote(c.Remote) + " " + quote("+"+commit+":"+KeptRef(c.SessionID))
@@ -213,20 +213,32 @@ func (c *Checkpointer) keep(ctx context.Context, commit string) bool {
 	return err == nil && res.ExitCode == 0 && !res.TimedOut
 }
 
-// private reports whether Remote is known private (spec 035): a read of
-// its refs with no credential, every one git could send taken away, the
-// git host's header, a credential helper and an askpass program alike,
-// is refused for want of one. That is what a public repository is not:
-// one a reader with no credential reads. A repository that answers, and
-// one whose answer is anything else (a refusal for another reason, a
-// limit, an error, no answer), are not known private, so no checkpoint
-// goes to them.
-func (c *Checkpointer) private(ctx context.Context, env map[string]string) bool {
-	env = maps.Clone(env)
-	maps.Copy(env, map[string]string{"GIT_TERMINAL_PROMPT": "0", "GIT_ASKPASS": "", "SSH_ASKPASS": "", "LC_ALL": "C"})
-	strip := "-c " + quote("http."+c.Remote+".extraHeader=") + " -c http.extraHeader= -c credential.helper= -c core.askPass="
-	res, err := c.Machine.Exec(ctx, machine.ExecRequest{Command: "git " + strip + " ls-remote --quiet " + quote(c.Remote) + " HEAD", Env: env, Timeout: probeTimeout})
-	return err == nil && !res.TimedOut && res.ExitCode != 0 && strings.Contains(string(res.Output), askedForCredential)
+// Visibility is what the git host answers a read of the repository at url
+// with no credential, every one git could send taken away, the git host's
+// header, a credential helper and an askpass program alike (specs 035 and
+// 101): session.VisibilityPrivate when it asks for one,
+// session.VisibilityPublic when it answers, and "" for any other answer
+// (a refusal for another reason, a limit, an error, none), and for a
+// repository that is not reached over http or https, whose visibility no
+// git host reports. env is what the read's environment holds besides.
+func Visibility(ctx context.Context, m machine.Machine, url string, env map[string]string) string {
+	if !strings.HasPrefix(url, "https://") && !strings.HasPrefix(url, "http://") {
+		return ""
+	}
+	read := map[string]string{}
+	maps.Copy(read, env)
+	maps.Copy(read, map[string]string{"GIT_TERMINAL_PROMPT": "0", "GIT_ASKPASS": "", "SSH_ASKPASS": "", "LC_ALL": "C"})
+	strip := "-c " + quote("http."+url+".extraHeader=") + " -c http.extraHeader= -c credential.helper= -c core.askPass="
+	res, err := m.Exec(ctx, machine.ExecRequest{Command: "git " + strip + " ls-remote --quiet " + quote(url) + " HEAD", Env: read, Timeout: probeTimeout})
+	switch {
+	case err != nil || res.TimedOut:
+		return ""
+	case res.ExitCode == 0:
+		return session.VisibilityPublic
+	case strings.Contains(string(res.Output), askedForCredential):
+		return session.VisibilityPrivate
+	}
+	return ""
 }
 
 // transfer runs a git command that reaches the Remote, with env, the

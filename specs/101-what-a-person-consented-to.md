@@ -467,7 +467,7 @@ wrote about it.
 | A subagent's refusals count toward the session's, a subagent started in the fallback runs in it, and a fork after a handoff reads the same counts from the log | `harness.TestSubagentsShareTheCounts` | built |
 | A subagent whose run had a refusal returns its result after the fixed warning with `refused` in the meta, and one without returns as before | `harness.TestARefusedSubagentWarnsItsCaller`, `session.TestRefusedInCountsOneThreadsRun` | built |
 | `agent` and `send_message` carry `handoff.*` and every call carries `depth`, and no task text reaches the decision service | `internal/decisions.TestHandoffAttributes`, `harness.TestHandoffAndDepthReachTheDecider` | built |
-| `environment.repositories` is the visibility a read with no credential found for each delivered repository | `runner.TestARepositorysVisibilityIsWhatAReadWithNoCredentialFinds`, `harness.TestTheReachOfACall`, `internal/hosted.TestASessionClonesCommitsAndPushesThroughItsSandbox` | built |
+| `environment.repositories` is the visibility a read with no credential found for each delivered repository | `runner/checkpoint.TestARepositorysVisibilityIsWhatAReadWithNoCredentialFinds`, `harness.TestTheReachOfACall`, `internal/hosted.TestASessionClonesCommitsAndPushesThroughItsSandbox` | built |
 
 ## Outcome
 
