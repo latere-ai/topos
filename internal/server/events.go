@@ -433,9 +433,9 @@ func (c *call) stream() error {
 	if err != nil {
 		return err
 	}
-	// Nothing follows the last event of a session that ended, so a client
-	// that has it is told there is no more: 204 stops an EventSource, which
-	// would open a stream that closed again and again.
+	// A client that has the last event of a session that ended is told that
+	// there is no more: 204 stops an EventSource, which would open a stream
+	// that closed again and again.
 	ended := s.Status == session.StatusEnded
 	if ended && from > s.LastSeq {
 		c.w.WriteHeader(http.StatusNoContent)
