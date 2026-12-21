@@ -174,6 +174,49 @@ func TestFilesAreConfinedToTheRoots(t *testing.T) {
 	}
 }
 
+// TestAWriteThroughALinkChangesTheFileItNames: a write to a symbolic link
+// inside the root keeps the link and changes the file it names, with that
+// file's permissions; one whose link leads outside, or to a file on the
+// deny-list, is refused and changes nothing.
+func TestAWriteThroughALinkChangesTheFileItNames(t *testing.T) {
+	f := open(t)
+	ctx := t.Context()
+	write(t, filepath.Join(f.work, "AGENTS.md"), "old")
+	if err := os.Chmod(filepath.Join(f.work, "AGENTS.md"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	write(t, filepath.Join(f.work, ".env"), "KEY=secret")
+	write(t, filepath.Join(f.outside, "x.txt"), "outside")
+	links := map[string]string{"CLAUDE.md": "AGENTS.md", "notes": ".env", "away": "../outside/x.txt"}
+	for name, to := range links {
+		if err := os.Symlink(filepath.FromSlash(to), filepath.Join(f.work, name)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := f.h.WriteFile(ctx, "CLAUDE.md", strings.NewReader("new"), 0); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.h.WriteFile(ctx, "notes", strings.NewReader("x"), 0); !errors.Is(err, machine.ErrDenied) {
+		t.Errorf("a write through a link to .env: %v, want ErrDenied", err)
+	}
+	if err := f.h.WriteFile(ctx, "away", strings.NewReader("x"), 0); !errors.Is(err, machine.ErrOutside) {
+		t.Errorf("a write through a link that leads outside: %v, want ErrOutside", err)
+	}
+	for name, to := range links {
+		if got, err := os.Readlink(filepath.Join(f.work, name)); err != nil || got != filepath.FromSlash(to) {
+			t.Errorf("%s is a link to %q, %v, want %q", name, got, err, to)
+		}
+	}
+	for p, want := range map[string]string{filepath.Join(f.work, "AGENTS.md"): "new", filepath.Join(f.work, ".env"): "KEY=secret", filepath.Join(f.outside, "x.txt"): "outside"} {
+		if b, err := os.ReadFile(p); err != nil || string(b) != want {
+			t.Errorf("%s holds %q, %v, want %q", p, b, err, want)
+		}
+	}
+	if fi, err := os.Stat(filepath.Join(f.work, "AGENTS.md")); err != nil || fi.Mode().Perm() != 0o600 {
+		t.Errorf("the file's mode is %v, %v", fi.Mode(), err)
+	}
+}
+
 // TestTheDenyListIgnoresCaseInsideARoot: a credential file written in
 // one case is refused in that case and in another, which a
 // case-insensitive filesystem such as APFS or NTFS opens as the same

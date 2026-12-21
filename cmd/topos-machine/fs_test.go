@@ -90,6 +90,33 @@ func TestFSWrite(t *testing.T) {
 	}
 }
 
+// TestFSWriteThroughALink: a write to a symbolic link inside the root
+// keeps the link and changes the file it names, and one that leads
+// outside, or to a file on the deny-list, is refused.
+func TestFSWriteThroughALink(t *testing.T) {
+	root := tempDir(t)
+	writeFile(t, filepath.Join(root, "AGENTS.md"), "old")
+	for name, to := range map[string]string{"CLAUDE.md": "AGENTS.md", "notes": ".env", "away": "../x.txt"} {
+		if err := os.Symlink(to, filepath.Join(root, name)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if res := fsOp(t, contents("new"), "write", root, "CLAUDE.md", "0"); !res.Done {
+		t.Fatalf("write = %+v", res)
+	}
+	if to, err := os.Readlink(filepath.Join(root, "CLAUDE.md")); err != nil || to != "AGENTS.md" {
+		t.Errorf("the link names %q, %v", to, err)
+	}
+	if b, err := os.ReadFile(filepath.Join(root, "AGENTS.md")); err != nil || string(b) != "new" {
+		t.Errorf("the file holds %q, %v", b, err)
+	}
+	for name, kind := range map[string]string{"notes": kindDenied, "away": kindOutside} {
+		if res := fsOp(t, contents("x"), "write", root, name, "0"); res.Error == nil || res.Error.Kind != kind {
+			t.Errorf("a write through %s: %+v, want the kind %s", name, res.Error, kind)
+		}
+	}
+}
+
 func TestFSStatListRemoveRename(t *testing.T) {
 	root := tempDir(t)
 	writeFile(t, filepath.Join(root, "b.txt"), "bb")

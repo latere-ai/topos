@@ -16,6 +16,8 @@ import (
 	"strings"
 	"syscall"
 	"time"
+
+	"latere.ai/x/topos/machine"
 )
 
 // fileOp is one file operation on a path outside the sandbox's workspace,
@@ -136,7 +138,8 @@ func rename(r *os.Root, root, rel, abs, to string) (response, error) {
 
 // write writes the input frames through a temporary file in the same
 // directory and renames it over the path, creating the parent
-// directories. A mode of zero keeps an existing file's permissions, or is
+// directories. A path that is a symbolic link inside the root is written
+// at the file it names. A mode of zero keeps an existing file's permissions, or is
 // 0644. The input is framed because the exec socket cannot end it.
 func write(r *os.Root, rel, abs, modeArg string, stdin io.Reader) (response, error) {
 	if rel == "." {
@@ -147,6 +150,12 @@ func write(r *os.Root, rel, abs, modeArg string, stdin io.Reader) (response, err
 		return response{}, fmt.Errorf("machine: the mode %q is not octal permissions", modeArg)
 	}
 	mode := fs.FileMode(m)
+	if rel, err = machine.WriteTarget(r, rel); err != nil {
+		return response{}, err
+	}
+	if deny.Path(path.Join(r.Name(), rel)) {
+		return response{}, fmt.Errorf("%w: %s", machine.ErrDenied, abs)
+	}
 	if dir := path.Dir(rel); dir != "." {
 		if err := r.MkdirAll(dir, 0o755); err != nil {
 			return response{}, err

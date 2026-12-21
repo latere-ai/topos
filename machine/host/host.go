@@ -253,7 +253,8 @@ func (h *Host) ReadFile(ctx context.Context, p string) (io.ReadCloser, error) {
 }
 
 // WriteFile writes through a temporary file in the same directory and
-// renames it over the path, creating parent directories.
+// renames it over the path, creating parent directories. A path that is a
+// symbolic link inside the root is written at the file it names.
 func (h *Host) WriteFile(ctx context.Context, p string, src io.Reader, mode fs.FileMode) error {
 	r, rel, a, err := h.resolve(p)
 	if err != nil {
@@ -261,6 +262,12 @@ func (h *Host) WriteFile(ctx context.Context, p string, src io.Reader, mode fs.F
 	}
 	if rel == "." {
 		return fmt.Errorf("machine: %s is a directory", a)
+	}
+	if rel, err = machine.WriteTarget(r.r, rel); err != nil {
+		return confine(err, a)
+	}
+	if h.deny.Path(filepath.Join(r.dir, rel)) {
+		return fmt.Errorf("%w: %s", machine.ErrDenied, a)
 	}
 	if dir := filepath.ToSlash(filepath.Dir(rel)); dir != "." {
 		if err := r.r.MkdirAll(dir, 0o755); err != nil {
