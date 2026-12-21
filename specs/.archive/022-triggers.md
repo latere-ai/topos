@@ -337,11 +337,11 @@ core knows no provider.
 |---|---|---|
 | `started` | a new session | yes |
 | `continued` | a message to the key's open session | yes |
-| `held` | waiting for the key's session to stop waiting for a person | yes, until sent |
+| `held` | waiting for the key's session to stop waiting for a person, or for a message that failed to be sent to be sent again | yes, until sent |
 | `filtered` | the event is outside `on` | no, counted only |
 | `skipped_active` | under `new` with `skipIfActive`, the key's session is active | yes |
 | `skipped_busy` | `maxActive` sessions are active | yes |
-| `skipped_late` | later than `maxAge` | yes |
+| `skipped_late` | later than `maxAge`, or held and failing to be sent for `maxAge` | yes |
 | `refused` | the authorizer refused, or the message is too large | yes |
 | `failed` | a transient error, such as an unavailable authorizer; a redelivery runs again | yes |
 

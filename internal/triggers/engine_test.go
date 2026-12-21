@@ -8,6 +8,7 @@ import (
 	"encoding/json/jsontext"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -897,6 +898,75 @@ func TestASpentTriggerIsDeleted(t *testing.T) {
 	}
 	if _, err := r.objects.Trigger(t.Context(), held.ID); !errors.Is(err, store.ErrNotFound) || r.actor.sends != 1 {
 		t.Fatalf("the held one-shot once sent: %v, %d sends", err, r.actor.sends)
+	}
+}
+
+// TestAHeldMessageThatFailsIsSentLater: a held firing whose message fails
+// to be sent for a passing reason stays held, the firings behind it too,
+// and the next pass sends them in order, a one-shot's spending it. One that
+// goes on failing for the trigger's maxAge is skipped_late, however long it
+// had waited for the person before.
+func TestAHeldMessageThatFailsIsSentLater(t *testing.T) {
+	r := newRig(t)
+	tr := r.put("triage", eventContinue)
+	a := r.fire(tr, r.env("1", "o/r#1"), store.OutcomeStarted)
+	s := r.open()
+	for _, id := range []string{a.SessionID, s.ID} {
+		r.status(id, session.StatusIdle, session.StopToolConfirmation)
+	}
+	r.fire(tr, r.env("2", "o/r#1"), store.OutcomeHeld)
+	wake := r.putWake(s.ID, r.clock.Now().Add(time.Minute), "1h")
+	r.clock.Advance(time.Minute)
+	r.tick()
+	// The person answers past the triggers' maxAge.
+	r.clock.Advance(3 * time.Hour)
+	for _, id := range []string{a.SessionID, s.ID} {
+		r.status(id, session.StatusIdle, session.StopEndTurn)
+	}
+	r.actor.sendErr = errBusy
+	r.tick()
+	r.fire(tr, r.env("3", "o/r#1"), store.OutcomeHeld)
+	if kept, ok := r.stored(wake.ID); !ok || kept.Counts.Held != 1 || kept.Counts.Failed != 0 {
+		t.Fatalf("the wake whose message failed: %+v, stored %v", kept.Counts, ok)
+	}
+	r.actor.sendErr = nil
+	r.clock.Advance(time.Minute)
+	r.tick()
+	if _, ok := r.stored(wake.ID); ok {
+		t.Fatal("the wake's message was not sent at the next pass")
+	}
+	var got []string
+	for _, f := range r.firings(tr.ID) {
+		got = append(got, f.Outcome)
+	}
+	if want := []string{store.OutcomeStarted, store.OutcomeContinued, store.OutcomeContinued}; !slices.Equal(got, want) {
+		t.Fatalf("the event trigger's firings %v, want %v", got, want)
+	}
+
+	r.status(s.ID, session.StatusIdle, session.StopToolConfirmation)
+	wake = r.putWake(s.ID, r.clock.Now().Add(time.Minute), "1h")
+	r.clock.Advance(time.Minute)
+	r.tick()
+	r.clock.Advance(3 * time.Hour)
+	r.status(s.ID, session.StatusIdle, session.StopEndTurn)
+	r.actor.sendErr = errBusy
+	r.tick()
+	r.clock.Advance(time.Hour)
+	r.tick()
+	if _, ok := r.stored(wake.ID); !ok {
+		t.Fatal("a wake was given up before its message had failed for its maxAge")
+	}
+	r.clock.Advance(time.Minute)
+	r.tick()
+	if _, ok := r.stored(wake.ID); ok {
+		t.Fatal("a wake whose message failed past its maxAge is still tried")
+	}
+	if last := r.actor.spent[len(r.actor.spent)-1]; last.Outcome != store.OutcomeSkippedLate || last.Reason != "" {
+		t.Fatalf("the wake given up: %+v", last)
+	}
+	r.tick()
+	if n := len(r.engine.failing); n != 0 {
+		t.Fatalf("the engine keeps %d failing firings, and none is held", n)
 	}
 }
 

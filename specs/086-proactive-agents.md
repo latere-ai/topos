@@ -149,7 +149,10 @@ firing at the fire route spends it the same way. The server deletes a
 spent trigger with its firing in the same transaction
 (`store.Triggers.SpendFiring`); what it did stays in the log of the
 session it started or continued. A firing `held` keeps the trigger until
-the held message is sent; one `failed` runs again at the next minute.
+the held message is sent; one `failed` runs again at the next minute. A
+held message that fails to be sent stays held and is sent again at the
+next minute, for `maxAge` after its first failure, and is then
+`skipped_late`.
 
 A firing under `session.target` whose session has ended or is gone is
 `skipped_ended`, a new outcome of [[022-triggers]]'s table: it starts

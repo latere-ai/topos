@@ -20,6 +20,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"slices"
 	"strconv"
 	"sync"
@@ -177,6 +178,9 @@ type Engine struct {
 	// replica at a time waits on the store's lease.
 	mu    sync.Mutex
 	local map[string]*sync.Mutex
+	// failing is when each held firing's message first failed to be sent,
+	// guarded by mu; a pass drops the firings that are no longer held.
+	failing map[string]time.Time
 }
 
 // New returns an engine over its stores and actor.
@@ -193,7 +197,7 @@ func New(o Options) (*Engine, error) {
 	if o.Replica == "" {
 		o.Replica = "replica_" + rand.Text()
 	}
-	return &Engine{o: o, local: map[string]*sync.Mutex{}}, nil
+	return &Engine{o: o, local: map[string]*sync.Mutex{}, failing: map[string]time.Time{}}, nil
 }
 
 // Spec reads a stored trigger's spec.
@@ -319,10 +323,17 @@ func (e *Engine) Tick(ctx context.Context) error {
 		errs = append(errs, err)
 	}
 	var ids []string
+	still := map[string]bool{}
 	for _, f := range held {
+		still[f.ID] = true
 		if !slices.Contains(ids, f.TriggerID) {
 			ids = append(ids, f.TriggerID)
 		}
+	}
+	if err == nil {
+		e.mu.Lock()
+		maps.DeleteFunc(e.failing, func(id string, _ time.Time) bool { return !still[id] })
+		e.mu.Unlock()
 	}
 	// A held owner's held firings wait for the release as their triggers
 	// do.
@@ -1071,8 +1082,12 @@ func (e *Engine) sweep(ctx context.Context, id string) error {
 }
 
 // flush acts on the key's held firings in the order they arrived, until
-// one is held again because the key's session still waits for a person,
-// and reports whether any is left held. A held firing whose session has
+// one is held again because the key's session still waits for a person, or
+// because its message failed to be sent, and reports whether any is left
+// held. A failed one is tried again at each pass for the trigger's maxAge
+// after its first failure, since nothing else sends it: its event was
+// answered, or its time has passed. It is then skipped_late, so the
+// firings behind it go on. A held firing whose session has
 // ended goes through the policy as a firing of a key with no open
 // session: the first starts the key's next session and the others
 // continue it.
@@ -1118,12 +1133,45 @@ func (e *Engine) flush(ctx context.Context, t store.Trigger, spec v1.TriggerSpec
 		if err != nil {
 			return false, err
 		}
-		if out.Outcome == store.OutcomeHeld {
+		switch out.Outcome {
+		case store.OutcomeHeld:
+			e.mu.Lock()
+			delete(e.failing, f.ID)
+			e.mu.Unlock()
 			return true, nil
+		case store.OutcomeFailed:
+			again, err := e.again(spec, f)
+			if err != nil {
+				return false, err
+			}
+			if again {
+				return true, nil
+			}
+			out.Outcome, out.Reason = store.OutcomeSkippedLate, ""
 		}
 		if err := e.record(ctx, t, spec, out, store.OutcomeHeld, nil); err != nil {
 			return false, err
 		}
 	}
 	return false, nil
+}
+
+// again reports whether held firing f, whose message just failed to be
+// sent, is tried again: until the trigger's maxAge has passed since its
+// first failure this engine saw. The time it waited for a person does not
+// count.
+func (e *Engine) again(spec v1.TriggerSpec, f store.Firing) (bool, error) {
+	maxAge, err := time.ParseDuration(spec.MaxAge)
+	if err != nil {
+		return false, fmt.Errorf("triggers: trigger %s's maxAge: %w", f.TriggerID, err)
+	}
+	now := e.o.Now()
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	first, seen := e.failing[f.ID]
+	if !seen {
+		first = now
+		e.failing[f.ID] = now
+	}
+	return now.Sub(first) <= maxAge, nil
 }
