@@ -8,6 +8,7 @@ import (
 	"encoding/json/jsontext"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 
@@ -159,12 +160,13 @@ func TestAFailedCompactionEndsTheTurn(t *testing.T) {
 	for name, r := range map[string]luxstub.Reply{
 		"http":  {Response: ir.Response{Model: model}, Fail: &luxstub.Failure{Status: 400, Times: 9}},
 		"empty": {Response: ir.Response{Model: model, Blocks: []ir.Block{text("   ")}, StopReason: ir.StopEndTurn}},
+		"cut":   reply(ir.StopMaxTokens, text("Requests: Ada asked for the li")),
 	} {
 		t.Run(name, func(t *testing.T) {
 			e := setup(t, window(8000))
 			ctx := t.Context()
 			e.history(ctx, 8000, 8000, 8000, 8000, 40)
-			e.stub.Script(model, r)
+			e.stub.Script(model, r, r)
 			_, err := e.manage(ctx)
 			var stop *errStop
 			if !errors.As(err, &stop) || stop.out.Detail != CodeCompactionFailed {
@@ -174,6 +176,41 @@ func TestAFailedCompactionEndsTheTurn(t *testing.T) {
 				t.Fatalf("%d compactions after a failure; nothing is replaced", n)
 			}
 		})
+	}
+}
+
+// TestASummaryCutAtTheCapIsAskedForAgain: a summary that stops at the
+// output cap is asked for once more at the model's output limit, and the
+// whole one replaces the conversation. Both requests are recorded.
+func TestASummaryCutAtTheCapIsAskedForAgain(t *testing.T) {
+	e := setup(t, func(c *Config) { c.Entry.InputWindow, c.Entry.MaxOutputTokens = 8000, 4*OutputCap })
+	ctx := t.Context()
+	e.history(ctx, 8000, 8000, 8000, 8000, 40)
+	e.stub.Script(model, reply(ir.StopMaxTokens, text("Requests: Ada asked for the li")), reply(ir.StopEndTurn, text("Requests: Ada asked for the list. Next step: finish it.")))
+	if _, err := e.manage(ctx); err != nil {
+		t.Fatal(err)
+	}
+	cs := e.compactions(ctx)
+	if last := cs[len(cs)-1]; last.Kind != session.CompactSummary || !strings.HasSuffix(last.Summary, "finish it.") {
+		t.Fatalf("compactions %+v", cs)
+	}
+	var asked []int64
+	for _, r := range e.stub.Requests() {
+		asked = append(asked, *r.Request.MaxTokens)
+	}
+	if !slices.Equal(asked, []int64{OutputCap, 4 * OutputCap}) {
+		t.Fatalf("max_tokens asked %v", asked)
+	}
+	var recorded []string
+	for _, ev := range e.events(ctx, session.TypeModelRequest) {
+		var mr session.ModelRequest
+		if err := ev.Decode(&mr); err != nil {
+			t.Fatal(err)
+		}
+		recorded = append(recorded, mr.Outcome)
+	}
+	if !slices.Equal(recorded, []string{"escalated", "ok"}) {
+		t.Fatalf("requests recorded %v", recorded)
 	}
 }
 

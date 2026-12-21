@@ -323,23 +323,38 @@ func (t *turn) summarize(ctx context.Context, before int64, to uint64, cause str
 		return false, err
 	}
 	req.ToolChoice = &ir.ToolChoice{Mode: ir.ToolChoiceNone}
-	began := t.h.c.Clock()
 	sctx, stop := t.untilInterrupt(ctx)
 	defer stop()
-	res, attempts, err := t.send(sctx, req, false)
-	si := sendInfo{maxTokens: *req.MaxTokens, toolsSHA: toolsSHA, attempts: attempts, latency: t.h.c.Clock().Sub(began), shares: t.shares(req)}
-	switch {
-	case err == nil:
-	case ctx.Err() != nil:
-		return false, err
-	case sctx.Err() != nil:
-		return false, t.canceledRequest(ctx, si)
-	default:
-		se, eerr := t.sessionError(CodeCompactionFailed, err.Error(), models.Retryable(err), httpDetail(err))
-		if eerr != nil {
-			return false, eerr
+	limit := t.h.c.Entry.MaxOutputTokens
+	var res models.Result
+	var si sendInfo
+	for {
+		began := t.h.c.Clock()
+		var attempts int
+		res, attempts, err = t.send(sctx, req, false)
+		si = sendInfo{maxTokens: *req.MaxTokens, toolsSHA: toolsSHA, attempts: attempts, latency: t.h.c.Clock().Sub(began), shares: t.shares(req)}
+		switch {
+		case err == nil:
+		case ctx.Err() != nil:
+			return false, err
+		case sctx.Err() != nil:
+			return false, t.canceledRequest(ctx, si)
+		default:
+			se, eerr := t.sessionError(CodeCompactionFailed, err.Error(), models.Retryable(err), httpDetail(err))
+			if eerr != nil {
+				return false, eerr
+			}
+			return false, t.finish(ctx, session.StopError, CodeCompactionFailed, se)
 		}
-		return false, t.finish(ctx, session.StopError, CodeCompactionFailed, se)
+		if res.StopReason != ir.StopMaxTokens || si.maxTokens >= limit {
+			break
+		}
+		// A summary cut at the cap lacks its end, so it is asked for again
+		// at the model's output limit, as a step's response is.
+		if err := t.escalate(ctx, res, si); err != nil {
+			return false, err
+		}
+		req.MaxTokens = &limit
 	}
 	mr, err := t.modelRequest(ctx, res, si, "ok")
 	if err != nil {
@@ -351,8 +366,17 @@ func (t *turn) summarize(ctx context.Context, before int64, to uint64, cause str
 			summary = append(summary, strings.TrimSpace(b.Text))
 		}
 	}
-	if len(summary) == 0 {
-		se, err := t.sessionError(CodeCompactionFailed, "the compaction answered with no summary", true, "")
+	failed := ""
+	switch {
+	case res.StopReason == ir.StopMaxTokens:
+		// The conversation is kept rather than replaced by a part of its
+		// summary.
+		failed = "the compaction's summary was cut off at the model's output limit"
+	case len(summary) == 0:
+		failed = "the compaction answered with no summary"
+	}
+	if failed != "" {
+		se, err := t.sessionError(CodeCompactionFailed, failed, true, "")
 		if err != nil {
 			return false, err
 		}

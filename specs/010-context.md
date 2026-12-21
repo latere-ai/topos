@@ -142,7 +142,10 @@ exactly, the questions put to the person with each answer or that it
 was left to the agent (added by [[039-questions]]), the decisions made
 and why, the files changed and their state,
 the commands that matter and their results, the open problems, and the
-next step. A compaction that fails after retries ends the turn with
+next step. A summary that stops at the output cap is asked for once more
+at the model's output limit, as a step's response is
+([[005-harness-loop]]). A compaction that fails after retries, or whose
+summary is cut off at that limit too, ends the turn with
 `error` and `session.error` `compaction_failed`; nothing is cleared or
 replaced by a failed attempt.
 
@@ -173,7 +176,7 @@ is testable without a provider.
 
 | Code | Meaning |
 |---|---|
-| `compaction_failed` | the compaction request failed after retries; an HTTP failure's `detail` carries its status, type and the gateway's developer detail, as `model_error`'s does |
+| `compaction_failed` | the compaction request failed after retries, or its summary was empty or cut off at the model's output limit; an HTTP failure's `detail` carries its status, type and the gateway's developer detail, as `model_error`'s does |
 | `context_exhausted` | a request is over the model's window after compaction |
 
 ## Not in this spec
