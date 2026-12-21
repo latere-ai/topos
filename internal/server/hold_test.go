@@ -4,6 +4,8 @@
 package server
 
 import (
+	"context"
+	"errors"
 	"maps"
 	"net/http"
 	"strings"
@@ -317,5 +319,60 @@ func TestAHoldAnAuthorizerDoesNotKnowIsUnavailable(t *testing.T) {
 	}
 	if since, err := f.objects.Hold(t.Context(), alice); err != nil || since != nil {
 		t.Fatalf("held since %v, %v", since, err)
+	}
+}
+
+// passingStore is an object store on which something happens at the next
+// list of triggers, which then fails with fail when it is set.
+type passingStore struct {
+	store.Store
+	during func()
+	fail   error
+}
+
+func (p *passingStore) ListTriggers(ctx context.Context, o store.TriggerList) ([]store.Trigger, string, error) {
+	during, fail := p.during, p.fail
+	p.during, p.fail = nil, nil
+	if during != nil {
+		during()
+	}
+	if fail != nil {
+		return nil, "", fail
+	}
+	return p.Store.ListTriggers(ctx, o)
+}
+
+// TestAReleaseFiresNothingMissed: a pass of the minute loop while a release
+// moves the schedules fires none of the times missed while held, and a
+// release that fails leaves the owner held, so that asked again it does
+// the same.
+func TestAReleaseFiresNothingMissed(t *testing.T) {
+	p := &passingStore{}
+	f := newTriggerFixture(t, func(o *Options) { p.Store, o.Objects = o.Objects, p })
+	tr := f.applyTrigger("alice", "hourly", "schedule: '@hourly', session: {message: x}")
+	f.holdAll("alice", true)
+	f.clock.Advance(2 * time.Hour)
+	release := func() answer { return f.do(http.MethodPut, "/v1/triggers/hold", "alice", `{"held":false}`) }
+
+	p.fail = errors.New("the database is gone")
+	if a := release(); a.status != http.StatusInternalServerError {
+		t.Fatalf("a release the store fails: %d %s", a.status, a.body)
+	}
+	if since, err := p.Hold(t.Context(), alice); err != nil || since == nil {
+		t.Fatalf("the hold after a failed release: %v, %v", since, err)
+	}
+	f.tick()
+	p.during = f.tick
+	if a := release(); a.status != http.StatusOK {
+		t.Fatalf("release: %d %s", a.status, a.body)
+	}
+	f.tick()
+	if n := len(f.sessionsOf(tr.Status.ID)); n != 0 {
+		t.Fatalf("%d sessions started for the times missed while held", n)
+	}
+	f.clock.Advance(time.Hour)
+	f.tick()
+	if n := len(f.sessionsOf(tr.Status.ID)); n != 1 {
+		t.Fatalf("%d sessions started at the first hour after the release, want 1", n)
 	}
 }

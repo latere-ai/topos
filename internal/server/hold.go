@@ -92,11 +92,10 @@ func (c *call) replyHold(owner string) error {
 // release ends owner's hold: every schedule of theirs that runs starts
 // from now, so it fires nothing it missed while held, and a one-shot
 // keeps its time, which the next pass of the minute loop fires, as a list
-// keeps its next time (spec 090).
+// keeps its next time (spec 090). The hold ends last: a pass of the minute
+// loop meanwhile, or a release that fails midway, leaves the owner held and
+// fires nothing, and the release can be asked again.
 func (s *Server) release(ctx context.Context, owner string) error {
-	if err := s.o.Objects.SetHold(ctx, owner, nil); err != nil {
-		return err
-	}
 	now := s.o.Now().UTC()
 	cursor := ""
 	for {
@@ -121,7 +120,7 @@ func (s *Server) release(ctx context.Context, owner string) error {
 			}
 		}
 		if next == "" {
-			return nil
+			return s.o.Objects.SetHold(ctx, owner, nil)
 		}
 		cursor = next
 	}
