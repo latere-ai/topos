@@ -10,8 +10,6 @@ import (
 	"fmt"
 	"time"
 
-	"latere.ai/x/cella/client"
-
 	"latere.ai/x/topos/machine"
 )
 
@@ -36,31 +34,7 @@ func (m *Machine) Walk(ctx context.Context, q machine.WalkRequest) (machine.Walk
 	if err != nil {
 		return machine.WalkResult{}, fmt.Errorf("machine: encode the walk: %w", err)
 	}
-	var resp response
-	err = m.call(ctx, true, func(id string) error {
-		sess, err := m.c.ExecSession(ctx, id, client.ExecRequest{Command: m.invoke("walk", t.abs), Timeout: walkTimeout.String()})
-		if err != nil {
-			return err
-		}
-		sent := make(chan error, 1)
-		go func() {
-			_, err := sess.Write(body)
-			sent <- err
-		}()
-		out, rerr := readAll(sess, MaxOutput)
-		code, werr := sess.Wait()
-		serr := <-sent
-		cerr := closeSession(sess)
-		r, derr := decodeResponse(out)
-		switch {
-		case derr != nil && (code == 126 || code == 127):
-			return fmt.Errorf("%w: exit %d: %s", errNoHelper, code, truncate(out))
-		case derr != nil:
-			return errors.Join(derr, rerr, werr, serr)
-		}
-		resp = r
-		return errors.Join(rerr, werr, serr, cerr)
-	})
+	resp, err := m.ask(ctx, "walk", t.abs, walkTimeout, body)
 	if err != nil {
 		return machine.WalkResult{}, err
 	}

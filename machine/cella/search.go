@@ -18,28 +18,12 @@ import (
 // searchTimeout is Cella's bound on one search's session.
 const searchTimeout = 10 * time.Minute
 
-// Search runs grep or glob in the sandbox, where the files are: the
-// helper runs machine.SearchFS over the root the path is in, with the
-// deny-list's paths hidden, so a Cella machine and the host give the
-// same results. The request travels as JSON on the session's input and
-// the result as JSON on its output.
-func (m *Machine) Search(ctx context.Context, q machine.SearchRequest) (machine.SearchResult, error) {
-	p := q.Path
-	if p == "" {
-		p = m.Info().Workdir
-	}
-	t, err := m.resolve(p)
-	if err != nil {
-		return machine.SearchResult{}, err
-	}
-	q.Path = t.abs
-	body, err := json.Marshal(q, toHelper)
-	if err != nil {
-		return machine.SearchResult{}, fmt.Errorf("machine: encode the search: %w", err)
-	}
+// ask runs the helper's op over root with body on the session's input,
+// for at most timeout, and returns the one response it writes.
+func (m *Machine) ask(ctx context.Context, op, root string, timeout time.Duration, body []byte) (response, error) {
 	var resp response
-	err = m.call(ctx, true, func(id string) error {
-		sess, err := m.c.ExecSession(ctx, id, client.ExecRequest{Command: m.invoke("search", t.root), Timeout: searchTimeout.String()})
+	err := m.call(ctx, true, func(id string) error {
+		sess, err := m.c.ExecSession(ctx, id, client.ExecRequest{Command: m.invoke(op, root), Timeout: timeout.String()})
 		if err != nil {
 			return err
 		}
@@ -62,6 +46,29 @@ func (m *Machine) Search(ctx context.Context, q machine.SearchRequest) (machine.
 		resp = r
 		return errors.Join(rerr, werr, serr, cerr)
 	})
+	return resp, err
+}
+
+// Search runs grep or glob in the sandbox, where the files are: the
+// helper runs machine.SearchFS over the root the path is in, with the
+// deny-list's paths hidden, so a Cella machine and the host give the
+// same results. The request travels as JSON on the session's input and
+// the result as JSON on its output.
+func (m *Machine) Search(ctx context.Context, q machine.SearchRequest) (machine.SearchResult, error) {
+	p := q.Path
+	if p == "" {
+		p = m.Info().Workdir
+	}
+	t, err := m.resolve(p)
+	if err != nil {
+		return machine.SearchResult{}, err
+	}
+	q.Path = t.abs
+	body, err := json.Marshal(q, toHelper)
+	if err != nil {
+		return machine.SearchResult{}, fmt.Errorf("machine: encode the search: %w", err)
+	}
+	resp, err := m.ask(ctx, "search", t.root, searchTimeout, body)
 	if err != nil {
 		return machine.SearchResult{}, err
 	}
