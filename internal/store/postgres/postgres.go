@@ -58,8 +58,9 @@ type Options struct {
 	// Now is the clock idempotency records expire on: time.Now by
 	// default.
 	Now func() time.Time
-	// Log receives the listener connection's failures, and the dropped
-	// live deltas at debug level; none by default.
+	// Log receives the listener connection's failures, the renewals of a
+	// session's lease that failed, and the dropped live deltas at debug
+	// level; none by default.
 	Log *slog.Logger
 	// Blobs keeps the blob bodies outside the database (spec 014), each
 	// with a blobs row of location object; nil keeps them in blobs.body.
@@ -78,6 +79,7 @@ type Store struct {
 	poll   time.Duration
 	ttl    time.Duration
 	now    func() time.Time
+	log    *slog.Logger
 	blobs  session.Blobs
 	// stopIndex ends the background indexing of searched events no
 	// server has indexed, and indexed is closed once it has ended.
@@ -153,7 +155,7 @@ func Open(ctx context.Context, dsn string, o Options) (*Store, error) {
 	}
 	hub := &session.DeltaHub{Log: log}
 	s := &Store{pool: pool, listen: listen, listener: newListener(listen, log, hub), hub: hub, sender: &sender{pool: pool, hub: hub},
-		poll: o.Poll, ttl: o.LeaseTTL, now: o.Now, blobs: o.Blobs}
+		poll: o.Poll, ttl: o.LeaseTTL, now: o.Now, log: log, blobs: o.Blobs}
 	if s.poll <= 0 {
 		s.poll = 2 * time.Second
 	}
@@ -1007,8 +1009,11 @@ type lease struct {
 	done  bool
 }
 
-// keep renews the lease until stop closes: at release or loss. Its
-// context outlives the call that acquired the lease.
+// keep renews the lease until stop closes: at release or loss. A renewal
+// that fails for any other reason, such as a database that restarts, is
+// tried again at the next tick, since nobody else renews the lease and
+// Lost tells its holder nothing. Its context outlives the call that
+// acquired the lease.
 func (l *lease) keep(ctx context.Context, stop <-chan struct{}) {
 	t := time.NewTicker(l.s.ttl / 4)
 	defer t.Stop()
@@ -1017,8 +1022,12 @@ func (l *lease) keep(ctx context.Context, stop <-chan struct{}) {
 		case <-stop:
 			return
 		case <-t.C:
-			if err := l.Renew(ctx); err != nil {
+			err := l.Renew(ctx)
+			if errors.Is(err, session.ErrLocked) {
 				return
+			}
+			if err != nil {
+				l.s.log.WarnContext(ctx, "postgres: a session's lease was not renewed; the next renewal tries again", "session", l.id, "err", err)
 			}
 		}
 	}
