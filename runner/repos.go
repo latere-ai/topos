@@ -172,11 +172,11 @@ func deliveryScript(s session.Session, repo session.Resource, dir, start string)
 	hook := "#!/bin/sh\n" +
 		"# Names the Topos session and agent a commit came from (spec 019).\n" +
 		"exec git interpret-trailers --in-place --if-exists doNothing" +
-		" --trailer " + quote(TrailerSession+": "+s.ID) + " --trailer " + quote(TrailerAgent+": "+agent) + ` "$1"` + "\n"
+		" --trailer " + machine.ShellQuote(TrailerSession+": "+s.ID) + " --trailer " + machine.ShellQuote(TrailerAgent+": "+agent) + ` "$1"` + "\n"
 	var b strings.Builder
 	w := func(line string) { b.WriteString(line + "\n") }
 	w("set -e")
-	w("dir=" + quote(dir))
+	w("dir=" + machine.ShellQuote(dir))
 	w(`mkdir -p "$dir"`)
 	// The repository is fetched into the directory as it is, not cloned: a
 	// clone refuses a directory that is not empty, and a sandbox's
@@ -191,7 +191,7 @@ func deliveryScript(s session.Session, repo session.Resource, dir, start string)
 	if repo.App != nil {
 		fetch = "git fetch --quiet --tags origin"
 	}
-	w("  if ! { git remote add origin " + quote(repo.URL) + " && " + fetch + "; }; then rm -rf .git; exit 1; fi")
+	w("  if ! { git remote add origin " + machine.ShellQuote(repo.URL) + " && " + fetch + "; }; then rm -rf .git; exit 1; fi")
 	w(`  default=$(git ls-remote --symref origin HEAD | sed -n 's|^ref: refs/heads/\(.*\)[[:space:]]HEAD$|\1|p')`)
 	w(`  if [ -n "$default" ] && git rev-parse --verify --quiet "refs/remotes/origin/$default" >/dev/null; then`)
 	w(`    git checkout --quiet -B "$default" --track "origin/$default"`)
@@ -200,20 +200,20 @@ func deliveryScript(s session.Session, repo session.Resource, dir, start string)
 	w("  fi")
 	w("fi")
 	w(`cd "$dir"`)
-	w("git config user.name " + quote(s.AgentName()))
-	w("git config user.email " + quote(s.AgentName()+"@agents.topos.invalid"))
+	w("git config user.name " + machine.ShellQuote(s.AgentName()))
+	w("git config user.email " + machine.ShellQuote(s.AgentName()+"@agents.topos.invalid"))
 	w("git config push.autoSetupRemote true")
-	w("branch=" + quote(session.Branch(s)))
+	w("branch=" + machine.ShellQuote(session.Branch(s)))
 	w(`if ! git rev-parse --verify --quiet "refs/heads/$branch" >/dev/null; then`)
 	if repo.Ref != "" {
-		w("  ref=" + quote(repo.Ref))
+		w("  ref=" + machine.ShellQuote(repo.Ref))
 		w(`  if c=$(git rev-parse --verify --quiet "refs/remotes/origin/$ref^{commit}") || c=$(git rev-parse --verify --quiet "$ref^{commit}"); then :; else`)
 		w(`    git fetch --quiet origin "$ref"`)
 		w(`    c=$(git rev-parse FETCH_HEAD)`)
 		w("  fi")
 		w(`  git checkout --quiet -b "$branch" "$c"`)
 	} else if start != "" {
-		w("  start=" + quote(start))
+		w("  start=" + machine.ShellQuote(start))
 		w(`  if c=$(git rev-parse --verify --quiet "$start^{commit}") || { git fetch --quiet origin "$start" 2>/dev/null && c=$(git rev-parse --verify --quiet "$start^{commit}"); }; then`)
 		w(`    git checkout --quiet -b "$branch" "$c"`)
 		w("  else")
@@ -225,7 +225,7 @@ func deliveryScript(s session.Session, repo session.Resource, dir, start string)
 	w("fi")
 	w(`hooks=$(git rev-parse --git-path hooks)`)
 	w(`mkdir -p "$hooks"`)
-	w(`printf '%s' ` + quote(hook) + ` >"$hooks/commit-msg"`)
+	w(`printf '%s' ` + machine.ShellQuote(hook) + ` >"$hooks/commit-msg"`)
 	w(`chmod 755 "$hooks/commit-msg"`)
 	return b.String(), nil
 }
@@ -243,6 +243,3 @@ func runScript(ctx context.Context, m machine.Machine, script string) error {
 	}
 	return nil
 }
-
-// quote is s as one word of the shell.
-func quote(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'" }

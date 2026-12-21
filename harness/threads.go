@@ -630,7 +630,7 @@ func (t *turn) commitWorktree(ctx context.Context, m machine.Machine, thread str
 		"GIT_COMMITTER_NAME": started.Agent.Name, "GIT_COMMITTER_EMAIL": started.Agent.Name + "@agents.topos.invalid",
 	}
 	msg := fmt.Sprintf("topos subagent %s turn %d\n\nTopos-Session: %s\nTopos-Agent: %s", thread, t.num, t.s.ID, started.Agent.Name)
-	script := "git add -A && (git diff --cached --quiet || git commit -q -m " + shellQuote(msg) + ") && git rev-parse --short HEAD"
+	script := "git add -A && (git diff --cached --quiet || git commit -q -m " + machine.ShellQuote(msg) + ") && git rev-parse --short HEAD"
 	out, err := m.Exec(ctx, machine.ExecRequest{Command: script, Env: env, Timeout: 2 * time.Minute})
 	if err != nil {
 		return tools.Result{}, err
@@ -648,9 +648,6 @@ func (t *turn) commitWorktree(ctx context.Context, m machine.Machine, thread str
 	}
 	return res, nil
 }
-
-// shellQuote renders an argument for the machine's shell.
-func shellQuote(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'" }
 
 // message sends a thread this thread spawned more work and runs its turn.
 func (t *turn) message(ctx context.Context, callID, thread, content string, end bool) (tools.Result, error) {

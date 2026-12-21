@@ -81,7 +81,7 @@ func TestADaemonACommandLeftHoldsNoCall(t *testing.T) {
 			})
 			start := time.Now()
 			res := run(t, f.h, machine.ExecRequest{
-				Command:   shellQuote(exe) + " " + detachArg + " " + shellQuote(pidFile) + redirect + "; cd sub; echo started",
+				Command:   machine.ShellQuote(exe) + " " + detachArg + " " + machine.ShellQuote(pidFile) + redirect + "; cd sub; echo started",
 				ReportDir: true, Timeout: 30 * time.Second,
 			})
 			if took := time.Since(start); took > 20*time.Second {

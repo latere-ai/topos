@@ -142,9 +142,6 @@ func firstWord(s string) string {
 	return w
 }
 
-// quote renders an argument for the machine's shell.
-func quote(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'" }
-
 // repo returns the environment that points git at the objects: nothing
 // in a checkout, the session repository otherwise, created on first use.
 func (c *Checkpointer) repo(ctx context.Context) (map[string]string, error) {
@@ -157,7 +154,7 @@ func (c *Checkpointer) repo(ctx context.Context) (map[string]string, error) {
 	if c.SessionRepo == "" {
 		return nil, ErrNoRepository
 	}
-	if _, err := c.git(ctx, nil, "init --quiet --bare "+quote(c.SessionRepo)); err != nil {
+	if _, err := c.git(ctx, nil, "init --quiet --bare "+machine.ShellQuote(c.SessionRepo)); err != nil {
 		return nil, err
 	}
 	env["GIT_DIR"] = c.SessionRepo
@@ -205,7 +202,7 @@ func (c *Checkpointer) keep(ctx context.Context, commit string) bool {
 	if err != nil || Visibility(ctx, c.Machine, c.Remote, env) != session.VisibilityPrivate {
 		return false
 	}
-	target := quote(c.Remote) + " " + quote("+"+commit+":"+KeptRef(c.SessionID))
+	target := machine.ShellQuote(c.Remote) + " " + machine.ShellQuote("+"+commit+":"+KeptRef(c.SessionID))
 	res, err := c.transfer(ctx, env, "push --quiet --no-verify -o "+eventOff+" "+target)
 	if err == nil && res.ExitCode != 0 && strings.Contains(string(res.Output), "push options") {
 		res, err = c.transfer(ctx, env, "push --quiet --no-verify "+target)
@@ -228,8 +225,8 @@ func Visibility(ctx context.Context, m machine.Machine, url string, env map[stri
 	read := map[string]string{}
 	maps.Copy(read, env)
 	maps.Copy(read, map[string]string{"GIT_TERMINAL_PROMPT": "0", "GIT_ASKPASS": "", "SSH_ASKPASS": "", "LC_ALL": "C"})
-	strip := "-c " + quote("http."+url+".extraHeader=") + " -c http.extraHeader= -c credential.helper= -c core.askPass="
-	res, err := m.Exec(ctx, machine.ExecRequest{Command: "git " + strip + " ls-remote --quiet " + quote(url) + " HEAD", Env: read, Timeout: probeTimeout})
+	strip := "-c " + machine.ShellQuote("http."+url+".extraHeader=") + " -c http.extraHeader= -c credential.helper= -c core.askPass="
+	res, err := m.Exec(ctx, machine.ExecRequest{Command: "git " + strip + " ls-remote --quiet " + machine.ShellQuote(url) + " HEAD", Env: read, Timeout: probeTimeout})
 	switch {
 	case err != nil || res.TimedOut:
 		return ""
@@ -266,7 +263,7 @@ func (c *Checkpointer) Fetch(ctx context.Context, commit, sessionID string) erro
 	}
 	var why []string
 	for _, want := range []string{commit, KeptRef(sessionID)} {
-		res, err := c.transfer(ctx, env, "fetch --quiet --no-tags "+quote(c.Remote)+" "+quote(want))
+		res, err := c.transfer(ctx, env, "fetch --quiet --no-tags "+machine.ShellQuote(c.Remote)+" "+machine.ShellQuote(want))
 		switch {
 		case err != nil:
 			return fmt.Errorf("checkpoint: git fetch: %w", err)
@@ -337,7 +334,7 @@ func (c *Checkpointer) commit(ctx context.Context, ref, subject, previous string
 	}
 	quoted := make([]string, len(specs))
 	for i, s := range specs {
-		quoted[i] = quote(s)
+		quoted[i] = machine.ShellQuote(s)
 	}
 	if _, err := c.git(ctx, env, "add -A -- "+strings.Join(quoted, " ")); err != nil {
 		return "", false, err
@@ -356,7 +353,7 @@ func (c *Checkpointer) commit(ctx context.Context, ref, subject, previous string
 	for _, b := range big {
 		msg.WriteString("\nTopos-Excluded: " + b)
 	}
-	args := "commit-tree " + tree + " -m " + quote(msg.String())
+	args := "commit-tree " + tree + " -m " + machine.ShellQuote(msg.String())
 	if previous != "" {
 		args += " -p " + previous
 	}
@@ -401,7 +398,7 @@ func (c *Checkpointer) Has(ctx context.Context, commit string) (bool, error) {
 
 // exists reports whether the repository env points at holds commit.
 func (c *Checkpointer) exists(ctx context.Context, env map[string]string, commit string) (bool, error) {
-	res, err := c.Machine.Exec(ctx, machine.ExecRequest{Command: "git cat-file -e " + quote(commit+"^{commit}"), Env: env, Timeout: time.Minute})
+	res, err := c.Machine.Exec(ctx, machine.ExecRequest{Command: "git cat-file -e " + machine.ShellQuote(commit+"^{commit}"), Env: env, Timeout: time.Minute})
 	if err != nil {
 		return false, fmt.Errorf("checkpoint: git cat-file: %w", err)
 	}
@@ -427,7 +424,7 @@ func (c *Checkpointer) Adopt(ctx context.Context, turn int, commit, from, ref st
 		if there, err := c.exists(ctx, map[string]string{"GIT_DIR": from}, commit); err != nil || !there {
 			return session.CheckpointRef{}, false, err
 		}
-		if _, err := c.git(ctx, env, "fetch --no-tags --quiet "+quote(from)+" "+quote(ref)); err != nil {
+		if _, err := c.git(ctx, env, "fetch --no-tags --quiet "+machine.ShellQuote(from)+" "+machine.ShellQuote(ref)); err != nil {
 			return session.CheckpointRef{}, false, err
 		}
 		// The ref may have moved past the commit since; then the commit

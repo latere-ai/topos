@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"strings"
 )
 
 // ScriptArgMax is the longest script a machine hands its shell as the
@@ -44,3 +45,7 @@ func ShellArgs(dir, script string) (args []string, remove func() error, err erro
 	}
 	return []string{name}, remove, nil
 }
+
+// ShellQuote is s as one word of a POSIX shell, which reads nothing in it
+// as its own.
+func ShellQuote(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'" }

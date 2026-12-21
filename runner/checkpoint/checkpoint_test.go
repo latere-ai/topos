@@ -264,9 +264,6 @@ func TestANonCheckoutNeedsASessionRepository(t *testing.T) {
 	if _, err := c.Take(t.Context(), 1, ""); !errors.Is(err, ErrNoRepository) {
 		t.Fatalf("a checkpoint with nowhere to keep it: %v", err)
 	}
-	if quote("it's") != `'it'\''s'` {
-		t.Fatal("quote")
-	}
 }
 
 func TestGitFailuresAreReported(t *testing.T) {

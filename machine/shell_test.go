@@ -49,3 +49,14 @@ func TestShellArgsRunsAScriptPastTheArgumentLimit(t *testing.T) {
 		t.Fatal("wrote a script into a read-only directory")
 	}
 }
+
+// TestShellQuoteIsOneWord: the shell passes on a quoted text as it is,
+// with every character it would read as its own.
+func TestShellQuoteIsOneWord(t *testing.T) {
+	for _, s := range []string{"", "it's", `'"$(date)" \ *;&| ` + "`id`\n#", "''"} {
+		out, err := exec.CommandContext(t.Context(), "/bin/sh", "-c", "printf '%s|' "+ShellQuote(s)).CombinedOutput()
+		if err != nil || string(out) != s+"|" {
+			t.Errorf("%q reached the command as %q, %v", s, out, err)
+		}
+	}
+}

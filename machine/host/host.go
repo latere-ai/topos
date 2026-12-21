@@ -476,7 +476,7 @@ var reportByFile = runtime.GOOS == "windows"
 // form, C:/Users/..., under the sh of Git for Windows, where pwd -P
 // prints /c/Users/...; a shell without the flag falls back to pwd -P.
 func fileReportPrefix(path string) string {
-	return "trap " + shellQuote("{ pwd -W || pwd -P; } >"+shellQuote(filepath.ToSlash(path))+" 2>/dev/null") + " EXIT\n"
+	return "trap " + machine.ShellQuote("{ pwd -W || pwd -P; } >"+machine.ShellQuote(filepath.ToSlash(path))+" 2>/dev/null") + " EXIT\n"
 }
 
 // reportedDir is the final directory the exit trap wrote to path, in
@@ -1013,7 +1013,7 @@ func (h *Host) Worktree(ctx context.Context, name, branch string) (machine.Machi
 		if err := os.MkdirAll(h.opts.WorktreeDir, 0o755); err != nil {
 			return nil, fmt.Errorf("machine: create the worktree directory: %w", err)
 		}
-		res, err := h.Exec(ctx, machine.ExecRequest{Command: "git worktree add -q -b " + shellQuote(branch) + " " + shellQuote(dir) + " HEAD", Timeout: time.Minute})
+		res, err := h.Exec(ctx, machine.ExecRequest{Command: "git worktree add -q -b " + machine.ShellQuote(branch) + " " + machine.ShellQuote(dir) + " HEAD", Timeout: time.Minute})
 		if err != nil {
 			return nil, err
 		}
@@ -1030,8 +1030,5 @@ func (h *Host) Worktree(ctx context.Context, name, branch string) (machine.Machi
 	o.Environ = h.opts.Environ
 	return Open(o)
 }
-
-// shellQuote renders an argument for /bin/sh.
-func shellQuote(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'" }
 
 var _ machine.Worktrees = (*Host)(nil)
