@@ -17,6 +17,7 @@ import (
 	"latere.ai/x/pkg/llmdialect/lux"
 
 	"latere.ai/x/topos/harness/tools"
+	"latere.ai/x/topos/machine"
 	"latere.ai/x/topos/models"
 	"latere.ai/x/topos/models/dialect"
 	"latere.ai/x/topos/prompts"
@@ -507,5 +508,42 @@ func TestAContinuedAnswerReachesItsCaller(t *testing.T) {
 	}
 	if rs := e.parentResults(t); len(rs) != 1 || !strings.HasPrefix(rs[0].Content[0].Text, "Findings 1 to 40, and 41 to 45.") {
 		t.Fatalf("results %+v", rs)
+	}
+}
+
+// TestAPausedMessageStillEndsItsSubagent: a message that says end, whose
+// subagent first waits for a person, ends the subagent once the person
+// answered and its run is over.
+func TestAPausedMessageStillEndsItsSubagent(t *testing.T) {
+	e := setup(t, func(c *Config) {
+		c.Machine = fakeMachine{kind: machine.KindHost}
+		withReviewer(func(s *Subagent) { s.Tools = []string{"bash"} })(c)
+	})
+	ctx := t.Context()
+	message := luxstub.Reply{Response: ir.Response{Model: model, StopReason: ir.StopToolUse}, Respond: func(_ *ir.Request, r *ir.Response) {
+		id, _ := e.thread(e.all())
+		r.Blocks = []ir.Block{call("toolu_m", ToolSendMessage, `{"to":"`+id+`","message":"Run make.","end":true}`)}
+	}}
+	e.stub.Script(model, reply(ir.StopToolUse, spawnCall("toolu_s", `{"subagent":"reviewer","task":"Review."}`)), message, reply(ir.StopEndTurn, text("done")))
+	e.stub.Script(reviewerModel, reply(ir.StopEndTurn, text("ready")), reply(ir.StopToolUse, call("toolu_b", "bash", `{"command":"make"}`)), reply(ir.StopEndTurn, text("made")))
+	e.send(ctx, "Go.")
+	if out := e.turn(ctx); out.StopReason != session.StopToolConfirmation {
+		t.Fatalf("the subagent's call was not held: %+v", out)
+	}
+	id, _ := e.thread(e.all())
+	if e.hasEnded(e.all(), id) {
+		t.Fatal("the subagent ended while its call waits")
+	}
+	conf, err := session.NewEvent(session.TypeUserToolConfirmation, session.UserToolConfirmation{Sender: e.s.Initiator, ToolUseID: "toolu_b", Decision: session.DecisionAllow}, t0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.appendEvents(ctx, conf)
+	e.running(ctx)
+	if out := e.turn(ctx); out.StopReason != session.StopEndTurn {
+		t.Fatalf("outcome %+v", out)
+	}
+	if !e.hasEnded(e.all(), id) {
+		t.Fatal("the subagent was not ended")
 	}
 }

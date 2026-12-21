@@ -7,11 +7,14 @@ import (
 	"context"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"latere.ai/x/pkg/llmdialect/ir"
 
@@ -55,7 +58,10 @@ func gitIn(t *testing.T, dir string, args ...string) string {
 	return strings.TrimSpace(string(out))
 }
 
-func TestAnIsolatedThreadWorksOnItsOwnBranch(t *testing.T) {
+// worktreeHost is a host machine that keeps worktrees, whose working
+// directory work under base is a checkout with one uncommitted file.
+func worktreeHost(t *testing.T) (h *host.Host, base, work string) {
+	t.Helper()
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skip("git is not on PATH")
 	}
@@ -63,7 +69,7 @@ func TestAnIsolatedThreadWorksOnItsOwnBranch(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	work := filepath.Join(base, "work")
+	work = filepath.Join(base, "work")
 	if err := os.MkdirAll(work, 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -76,7 +82,7 @@ func TestAnIsolatedThreadWorksOnItsOwnBranch(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(work, "wip.go"), []byte("package main\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	h, err := host.Open(host.Options{Workdir: work, SpillDir: filepath.Join(base, "spill"), WorktreeDir: filepath.Join(base, "worktrees"), Environ: []string{"PATH=" + os.Getenv("PATH"), "HOME=" + base}})
+	h, err = host.Open(host.Options{Workdir: work, SpillDir: filepath.Join(base, "spill"), WorktreeDir: filepath.Join(base, "worktrees"), Environ: []string{"PATH=" + os.Getenv("PATH"), "HOME=" + base}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -85,6 +91,11 @@ func TestAnIsolatedThreadWorksOnItsOwnBranch(t *testing.T) {
 			t.Error(err)
 		}
 	})
+	return h, base, work
+}
+
+func TestAnIsolatedThreadWorksOnItsOwnBranch(t *testing.T) {
+	h, base, work := worktreeHost(t)
 	e := setup(t, func(c *Config) {
 		withReviewer(func(s *Subagent) { s.Tools = []string{"put"} })(c)
 		c.Machine = h
@@ -160,5 +171,113 @@ func TestWorktreeIsolationNeedsAMachineThatKeepsThem(t *testing.T) {
 	}
 	if _, ok := any(fakeMachine{}).(machine.Worktrees); ok {
 		t.Fatal("the fake machine keeps worktrees")
+	}
+}
+
+// goneLog appends every batch and answers an error for the ones the test's
+// gone reports, as a runner whose process ends right after an append sees
+// no more of it.
+type goneLog struct {
+	*storeLog
+	gone func(batch []session.Event) bool
+}
+
+func (l goneLog) Append(ctx context.Context, batch []session.Event) ([]session.Event, error) {
+	foreign, err := l.storeLog.Append(ctx, batch)
+	if err == nil && l.gone(batch) {
+		return nil, errors.New("the process is gone")
+	}
+	return foreign, err
+}
+
+// TestASettledWorktreeIsCommittedOnResume: the changes of an isolated
+// thread whose run ended just before its runner did are committed by the
+// next runner, and the caller is told the branch, with no run of the
+// thread again.
+func TestASettledWorktreeIsCommittedOnResume(t *testing.T) {
+	h, _, work := worktreeHost(t)
+	e := setup(t, func(c *Config) {
+		withReviewer(func(s *Subagent) { s.Tools = []string{"put"} })(c)
+		c.Machine = h
+		c.Policy.Mode = ModeProgressive
+	})
+	if err := e.cfg.Tools.AddBuiltin(writer{}); err != nil {
+		t.Fatal(err)
+	}
+	ctx := t.Context()
+	e.stub.Script(model, reply(ir.StopToolUse, spawnCall("toolu_s", `{"subagent":"reviewer","task":"Add notes.txt.","isolation":"worktree"}`)), reply(ir.StopEndTurn, text("I will merge it.")))
+	e.stub.Script(reviewerModel, reply(ir.StopToolUse, call("toolu_p", "put", `{"path":"notes.txt","text":"from the thread\n"}`)), reply(ir.StopEndTurn, text("Added notes.txt.")))
+	e.send(ctx, "Get notes written.")
+	s, err := e.store.Get(ctx, e.s.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = e.h.RunTurn(ctx, s, e.all(), goneLog{e.log, func(batch []session.Event) bool {
+		return session.FinalText(batch, batch[0].Subagent) == "Added notes.txt."
+	}})
+	if err == nil {
+		t.Fatal("the lost runner's turn ended")
+	}
+	_, started := e.thread(e.all())
+	if files := gitIn(t, work, "ls-tree", "-r", "--name-only", started.Branch); strings.Contains(files, "notes.txt") {
+		t.Fatalf("the lost runner committed %q", files)
+	}
+	if out := e.turn(ctx); out.StopReason != session.StopEndTurn {
+		t.Fatalf("outcome %+v", out)
+	}
+	if files := gitIn(t, work, "ls-tree", "-r", "--name-only", started.Branch); !strings.Contains(files, "notes.txt") {
+		t.Fatalf("the branch holds %q", files)
+	}
+	res := e.parentResults(t)
+	if len(res) != 1 || !strings.HasPrefix(res[0].Content[0].Text, "Added notes.txt.") || !strings.Contains(res[0].Content[len(res[0].Content)-1].Text, started.Branch) {
+		t.Fatalf("results %+v", res)
+	}
+}
+
+// oneTree is a machine that counts the worktrees made on it.
+type oneTree struct {
+	fakeMachine
+	made *atomic.Int32
+}
+
+func (m oneTree) Worktree(context.Context, string, string) (machine.Machine, error) {
+	m.made.Add(1)
+	return m, nil
+}
+
+func (oneTree) Exec(context.Context, machine.ExecRequest) (machine.ExecResult, error) {
+	return machine.ExecResult{}, nil
+}
+
+// TestARefusedSubagentMakesNoWorktree: a call refused because as many
+// subagents run as may makes no worktree and no branch.
+func TestARefusedSubagentMakesNoWorktree(t *testing.T) {
+	var made atomic.Int32
+	e := setup(t, func(c *Config) {
+		withReviewer(nil)(c)
+		c.MaxConcurrent = 1
+		c.Machine = oneTree{fakeMachine{kind: machine.KindHost}, &made}
+	})
+	ctx := t.Context()
+	isolated := `{"subagent":"reviewer","task":"A","isolation":"worktree"}`
+	e.stub.Script(model, reply(ir.StopToolUse, spawnCall("toolu_a", isolated), spawnCall("toolu_b", isolated)), reply(ir.StopEndTurn, text("done")))
+	first := reply(ir.StopEndTurn, text("one"))
+	first.Expect = func(*ir.Request) error {
+		// The other call is refused while this one runs.
+		for range 100 {
+			if len(e.parentResults(t)) > 0 {
+				return nil
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+		return errors.New("the other call was not refused")
+	}
+	e.stub.Script(reviewerModel, first)
+	e.send(ctx, "Two reviews.")
+	if out := e.turn(ctx); out.StopReason != session.StopEndTurn {
+		t.Fatalf("outcome %+v", out)
+	}
+	if n := made.Load(); n != 1 {
+		t.Fatalf("%d worktrees made for one subagent that ran", n)
 	}
 }

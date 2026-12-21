@@ -510,6 +510,12 @@ func (t *turn) spawn(ctx context.Context, callID, agent, task, isolation string,
 			return errorResult(CodeIsolationUnavailable, prompts.Text(prompts.SubagentNoWorktrees)), nil
 		}
 	}
+	// The place is taken before the worktree is made: a call refused for it
+	// leaves no worktree and no branch that nothing names.
+	if !t.sh.claim(t.h.maxConcurrent()) {
+		return errorResult(CodeTooManySubagents, prompts.Render(prompts.SubagentTooMany, prompts.Data{"Max": t.h.maxConcurrent()})), nil
+	}
+	defer t.sh.release()
 	names := t.handedTools(sub, narrow)
 	cfg := t.childConfig(sub)
 	id := session.NewID(session.PrefixEvent)
@@ -536,10 +542,6 @@ func (t *turn) spawn(ctx context.Context, callID, agent, task, isolation string,
 		return tools.Result{}, err
 	}
 	e.ID, e.Subagent = id, id
-	if !t.sh.claim(t.h.maxConcurrent()) {
-		return errorResult(CodeTooManySubagents, prompts.Render(prompts.SubagentTooMany, prompts.Data{"Max": t.h.maxConcurrent()})), nil
-	}
-	defer t.sh.release()
 	if err := t.commit(ctx, e); err != nil {
 		return tools.Result{}, err
 	}
@@ -549,10 +551,31 @@ func (t *turn) spawn(ctx context.Context, callID, agent, task, isolation string,
 	}
 	child.driven = e.Seq
 	res, err := child.drive(ctx)
-	if err != nil || started.Isolation != "worktree" {
+	if err != nil {
 		return res, err
 	}
-	return child.commitWorktree(ctx, started, res, note)
+	return t.drove(ctx, cfg.Machine, e.ID, started, res, note, false)
+}
+
+// drove follows a run of a thread this thread drove, whichever call or
+// resume drove it: an isolated thread's changes are committed and res says
+// where, with note after it, and a thread whose call said end is ended.
+func (t *turn) drove(ctx context.Context, m machine.Machine, thread string, started session.SubagentStarted, res tools.Result, note string, end bool) (tools.Result, error) {
+	if started.Isolation == "worktree" {
+		var err error
+		if res, err = t.commitWorktree(ctx, m, thread, started, res, note); err != nil {
+			return res, err
+		}
+	}
+	if !end || t.ended(thread) {
+		return res, nil
+	}
+	ended, err := t.event(session.TypeSubagentEnded, session.SubagentEnded{Reason: "completed", FinalText: session.FinalText(t.events(), thread)})
+	if err != nil {
+		return tools.Result{}, err
+	}
+	ended.Subagent = thread
+	return res, t.commit(ctx, ended)
 }
 
 // handedTools are the tools a subagent this thread starts holds: the
@@ -601,13 +624,12 @@ func dirty(ctx context.Context, m machine.Machine) bool {
 
 // commitWorktree commits an isolated thread's changes to its branch at
 // the end of its turn and names the branch and commit in the result.
-func (t *turn) commitWorktree(ctx context.Context, started session.SubagentStarted, res tools.Result, note string) (tools.Result, error) {
-	m := t.h.c.Machine
+func (t *turn) commitWorktree(ctx context.Context, m machine.Machine, thread string, started session.SubagentStarted, res tools.Result, note string) (tools.Result, error) {
 	env := map[string]string{
 		"GIT_AUTHOR_NAME": started.Agent.Name, "GIT_AUTHOR_EMAIL": started.Agent.Name + "@agents.topos.invalid",
 		"GIT_COMMITTER_NAME": started.Agent.Name, "GIT_COMMITTER_EMAIL": started.Agent.Name + "@agents.topos.invalid",
 	}
-	msg := fmt.Sprintf("topos subagent %s turn %d\n\nTopos-Session: %s\nTopos-Agent: %s", t.thread, t.num, t.s.ID, started.Agent.Name)
+	msg := fmt.Sprintf("topos subagent %s turn %d\n\nTopos-Session: %s\nTopos-Agent: %s", thread, t.num, t.s.ID, started.Agent.Name)
 	script := "git add -A && (git diff --cached --quiet || git commit -q -m " + shellQuote(msg) + ") && git rev-parse --short HEAD"
 	out, err := m.Exec(ctx, machine.ExecRequest{Command: script, Env: env, Timeout: 2 * time.Minute})
 	if err != nil {
@@ -668,18 +690,10 @@ func (t *turn) message(ctx context.Context, callID, thread, content string, end 
 	}
 	child.driven = e.Seq
 	res, err := child.drive(ctx)
-	if err == nil && started.Isolation == "worktree" {
-		res, err = child.commitWorktree(ctx, started, res, "")
-	}
-	if err != nil || !end {
+	if err != nil {
 		return res, err
 	}
-	ended, err := t.event(session.TypeSubagentEnded, session.SubagentEnded{Reason: "completed", FinalText: session.FinalText(t.events(), thread)})
-	if err != nil {
-		return tools.Result{}, err
-	}
-	ended.Subagent = thread
-	return res, t.commit(ctx, ended)
+	return t.drove(ctx, cfg.Machine, thread, started, res, "", end)
 }
 
 // childConfig is a subagent's configuration under this thread: its own
@@ -788,7 +802,8 @@ func (t *turn) ended(id string) bool {
 // resumeThread settles an open spawn or message call on resume: the
 // thread it drove continues its turn, or, when that turn had already
 // ended, its final text becomes the call's result without running it
-// again. A call that started no thread is closed as unknown_effect.
+// again. Either way what follows a run follows (drove). A call that
+// started no thread is closed as unknown_effect.
 func (t *turn) resumeThread(ctx context.Context, c pendingCall) (tools.Result, error) {
 	var thread string
 	var driven uint64
@@ -809,11 +824,26 @@ func (t *turn) resumeThread(ctx context.Context, c pendingCall) (tools.Result, e
 	if thread == "" {
 		return unknownEffect(), nil
 	}
-	if done, text := settled(t.events(), thread, driven); done {
-		res := tools.Text(tools.OutcomeOK, idle(text, thread))
-		return warnRefused(t.events(), thread, driven, res), nil
-	}
 	started, ok := t.spawned(thread)
+	var in struct {
+		End bool `json:"end"`
+	}
+	if ToolName(c.use.Name) == ToolSendMessage {
+		if err := json.Unmarshal(c.use.Input, &in, models.FromProvider); err != nil {
+			return tools.Result{}, fmt.Errorf("harness: decode a call that drove a subagent: %w", err)
+		}
+	}
+	if done, text := settled(t.events(), thread, driven); done {
+		res := warnRefused(t.events(), thread, driven, tools.Text(tools.OutcomeOK, idle(text, thread)))
+		if !ok {
+			return res, nil
+		}
+		m, err := t.threadMachine(ctx, started, thread)
+		if err != nil {
+			return errorResult(CodeIsolationUnavailable, err.Error()), nil
+		}
+		return t.drove(ctx, m, thread, started, res, "", in.End)
+	}
 	if !ok {
 		return unknownEffect(), nil
 	}
@@ -843,10 +873,10 @@ func (t *turn) resumeThread(ctx context.Context, c pendingCall) (tools.Result, e
 	}
 	child.driven = driven
 	res, err := child.drive(ctx)
-	if err == nil && started.Isolation == "worktree" {
-		res, err = child.commitWorktree(ctx, started, res, "")
+	if err != nil {
+		return res, err
 	}
-	return res, err
+	return t.drove(ctx, cfg.Machine, thread, started, res, "", in.End)
 }
 
 // settled reports whether a thread's turn after the event that drove it
