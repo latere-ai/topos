@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -587,7 +588,7 @@ func TestTheServerFollowsTheStoresLease(t *testing.T) {
 	if _, err := l.Append(t.Context(), 1, bad); !errors.Is(err, session.ErrInvalid) {
 		t.Fatalf("a malformed batch: %v", err)
 	}
-	ended.renewErr = errors.New("the store dropped it")
+	ended.renewErr = fmt.Errorf("%w: the store dropped it", session.ErrLocked)
 	if err := l.Renew(t.Context()); !errors.Is(err, session.ErrLeaseLost) {
 		t.Fatalf("a renew the store refuses: %v", err)
 	}
@@ -632,6 +633,40 @@ func TestTheServerFollowsTheStoresLease(t *testing.T) {
 	}
 	if _, err := c.PutBlob(t.Context(), session.NewID(session.PrefixSession), strings.NewReader("x")); !errors.Is(err, session.ErrNotFound) {
 		t.Fatalf("a blob of no session: %v", err)
+	}
+}
+
+// TestARenewTheStoreFailsKeepsTheClaim: a renew that fails without the
+// store's lease ending, as one during a database restart does, is no
+// lease_lost: the claim stands, its next renew goes through, and once the
+// runner releases it the session is claimable again.
+func TestARenewTheStoreFailsKeepsTheClaim(t *testing.T) {
+	st := session.NewMemoryStore()
+	var held *endable
+	c := serveWith(t, st, wrapQueue{runner.NewQueue(st, time.Hour), func(l session.Lease) session.Lease {
+		held = &endable{Lease: l, lost: make(chan struct{})}
+		return held
+	}})
+	a := hosted(t, st, "Go.")
+	claims, err := c.Claim(t.Context(), session.Holder{Runner: "run_a"}, 1, 0)
+	if err != nil || len(claims) != 1 {
+		t.Fatalf("claim %v, %v", claims, err)
+	}
+	l := claims[0].Lease
+	held.renewErr = errors.New("the database is restarting")
+	if err := l.Renew(t.Context()); err == nil || errors.Is(err, session.ErrLeaseLost) {
+		t.Fatalf("a renew the store failed: %v, want an error other than lease_lost", err)
+	}
+	held.renewErr = nil
+	if err := l.Renew(t.Context()); err != nil {
+		t.Fatalf("the renew after it: %v", err)
+	}
+	if err := l.Release(); err != nil {
+		t.Fatal(err)
+	}
+	claims, err = c.Claim(t.Context(), session.Holder{Runner: "run_b"}, 1, 0)
+	if err != nil || len(claims) != 1 || claims[0].ID != a.ID {
+		t.Fatalf("the claim after the release: %v, %v", claims, err)
 	}
 }
 

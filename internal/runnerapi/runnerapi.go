@@ -470,9 +470,15 @@ func (s *Server) renew(w http.ResponseWriter, r *http.Request) error {
 		return &wireError{CodeLeaseLost, http.StatusConflict, "the store's lease on the session ended"}
 	default:
 	}
-	if err := c.lease.Renew(r.Context()); err != nil {
+	// Only a lease the store refuses has ended. After any other failure the
+	// store may still hold it, and renew it by itself, so the claim stays:
+	// the runner renews again, and a claim it no longer renews expires and
+	// is released.
+	if err := c.lease.Renew(r.Context()); errors.Is(err, session.ErrLocked) {
 		s.drop(r.PathValue("session"), c)
 		return &wireError{CodeLeaseLost, http.StatusConflict, "the store's lease on the session ended"}
+	} else if err != nil {
+		return err
 	}
 	s.mu.Lock()
 	c.expires = s.o.Now().Add(s.o.TTL)

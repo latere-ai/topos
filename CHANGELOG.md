@@ -10,6 +10,10 @@ committed: the commit log already holds that.
 
 ## Unreleased
 
+### Fixed
+
+- **A remote runner keeps its session through a database error.** A renewal of a runner's lease that failed for a passing reason ended the runner's claim, while the store went on holding the session, so no runner could take it until `toposd` restarted. The claim now stands and the runner renews it again.
+
 ## v0.72.1 - 2026-12-11
 
 ### Changed
