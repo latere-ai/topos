@@ -26,6 +26,8 @@ import (
 	"sync/atomic"
 
 	"latere.ai/x/pkg/otel"
+
+	"latere.ai/x/topos/models"
 )
 
 // The protocol revisions the client speaks: Revision first, and Legacy
@@ -121,15 +123,6 @@ func NewClient(url string, token func(context.Context) (string, error), hc *http
 	}
 	return &Client{url: url, token: token, http: hc, version: version}
 }
-
-// foreignJSON reads what a server writes, which this package does not
-// produce: duplicate members, bytes that are not UTF-8 and member names in
-// any letter case are read, not refused.
-var foreignJSON = json.JoinOptions(
-	jsontext.AllowDuplicateNames(true),
-	jsontext.AllowInvalidUTF8(true),
-	json.MatchCaseInsensitiveNames(true),
-)
 
 // outboundJSON writes a request to a server this package does not own:
 // members in a fixed order so a request is the same bytes each time, a nil
@@ -240,7 +233,7 @@ func (c *Client) initialize(ctx context.Context) error {
 	var init struct {
 		ProtocolVersion string `json:"protocolVersion"`
 	}
-	if err := json.Unmarshal(res, &init, foreignJSON); err != nil || init.ProtocolVersion == "" {
+	if err := json.Unmarshal(res, &init, models.FromProvider); err != nil || init.ProtocolVersion == "" {
 		return fmt.Errorf("mcp: initialize answered no protocol version: %s", snippet(res))
 	}
 	c.mu.Lock()
@@ -330,7 +323,7 @@ func (c *Client) answer(resp *http.Response, id string, modern bool) (jsontext.V
 			return nil, fmt.Errorf("mcp: read the answer: %w", err)
 		}
 		var r response
-		if json.Unmarshal(b, &r, foreignJSON) == nil && r.Error != nil && r.Error.Code >= minModernCode && r.Error.Code <= maxModernCode {
+		if json.Unmarshal(b, &r, models.FromProvider) == nil && r.Error != nil && r.Error.Code >= minModernCode && r.Error.Code <= maxModernCode {
 			return nil, r.Error
 		}
 		return nil, errLegacy
@@ -343,7 +336,7 @@ func (c *Client) answer(resp *http.Response, id string, modern bool) (jsontext.V
 		if r, err = readStream(body, id); err != nil {
 			return nil, err
 		}
-	} else if err := json.UnmarshalRead(body, &r, foreignJSON); err != nil {
+	} else if err := json.UnmarshalRead(body, &r, models.FromProvider); err != nil {
 		return nil, fmt.Errorf("mcp: the answer is not a JSON-RPC response: %w", err)
 	}
 	if r.Error != nil {
@@ -382,7 +375,7 @@ func readStream(r io.Reader, id string) (response, error) {
 // to the request of id, and the response when they are.
 func answers(data []string, id string) (response, bool) {
 	var resp response
-	if json.Unmarshal([]byte(strings.Join(data, "\n")), &resp, foreignJSON) != nil {
+	if json.Unmarshal([]byte(strings.Join(data, "\n")), &resp, models.FromProvider) != nil {
 		return response{}, false
 	}
 	return resp, string(bytes.TrimSpace(resp.ID)) == id && (resp.Result != nil || resp.Error != nil)
@@ -405,7 +398,7 @@ func conflict(resp *http.Response) error {
 			} `json:"details"`
 		} `json:"error"`
 	}
-	if json.Unmarshal(b, &e, foreignJSON) == nil && e.Error.Code == CodeNotConnected {
+	if json.Unmarshal(b, &e, models.FromProvider) == nil && e.Error.Code == CodeNotConnected {
 		d := e.Error.Details
 		return &NotConnected{Reason: d.Reason, State: d.State, Scopes: d.Scopes}
 	}

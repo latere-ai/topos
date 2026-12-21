@@ -12,6 +12,8 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+
+	"latere.ai/x/topos/models"
 )
 
 // benchProse returns n bytes of deterministic text with characters JSON
@@ -63,7 +65,7 @@ func BenchmarkJSONRPCCallResultDecode(b *testing.B) {
 					b.Fatal(err)
 				}
 				var r Result
-				if err := json.Unmarshal(res, &r, foreignJSON); err != nil {
+				if err := json.Unmarshal(res, &r, models.FromProvider); err != nil {
 					b.Fatal(err)
 				}
 			}
@@ -88,7 +90,7 @@ func BenchmarkJSONRPCStreamDecode(b *testing.B) {
 					b.Fatal(err)
 				}
 				var r Result
-				if err := json.Unmarshal(res, &r, foreignJSON); err != nil {
+				if err := json.Unmarshal(res, &r, models.FromProvider); err != nil {
 					b.Fatal(err)
 				}
 			}
@@ -125,7 +127,7 @@ func BenchmarkJSONRPCToolListDecode(b *testing.B) {
 					Tools      []Tool `json:"tools"`
 					NextCursor string `json:"nextCursor"`
 				}
-				if err := json.Unmarshal(res, &page, foreignJSON); err != nil {
+				if err := json.Unmarshal(res, &page, models.FromProvider); err != nil {
 					b.Fatal(err)
 				}
 				if len(page.Tools) != s.tools {

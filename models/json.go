@@ -11,8 +11,9 @@ import (
 )
 
 // FromProvider reads JSON this system does not produce: model output,
-// provider responses and tool-call arguments. Duplicate names, invalid
-// UTF-8 and any letter case in a name are accepted.
+// provider responses, tool-call arguments, and the answers of an MCP
+// server or a search service. Duplicate names, invalid UTF-8 and any
+// letter case in a name are accepted.
 var FromProvider = json.JoinOptions(
 	jsontext.AllowDuplicateNames(true),
 	jsontext.AllowInvalidUTF8(true),

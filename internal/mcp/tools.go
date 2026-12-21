@@ -20,6 +20,7 @@ import (
 	"latere.ai/x/pkg/llmdialect/lux"
 
 	"latere.ai/x/topos/harness/tools"
+	"latere.ai/x/topos/models"
 	"latere.ai/x/topos/prompts"
 	"latere.ai/x/topos/session"
 )
@@ -55,7 +56,7 @@ func (c *Client) ListTools(ctx context.Context) ([]Tool, error) {
 			Tools      []Tool `json:"tools"`
 			NextCursor string `json:"nextCursor"`
 		}
-		if err := json.Unmarshal(res, &page, foreignJSON); err != nil {
+		if err := json.Unmarshal(res, &page, models.FromProvider); err != nil {
 			return nil, fmt.Errorf("mcp: tools/list answered %s: %w", snippet(res), err)
 		}
 		out = append(out, page.Tools...)
@@ -99,7 +100,7 @@ func (c *Client) CallTool(ctx context.Context, name string, args jsontext.Value,
 		return Result{}, err
 	}
 	var r Result
-	if err := json.Unmarshal(res, &r, foreignJSON); err != nil {
+	if err := json.Unmarshal(res, &r, models.FromProvider); err != nil {
 		return Result{}, fmt.Errorf("mcp: tools/call answered %s: %w", snippet(res), err)
 	}
 	return r, nil
@@ -260,7 +261,7 @@ func headerParams(raw jsontext.Value) ([]headerParam, bool) {
 		return nil, true
 	}
 	var root any
-	if err := json.Unmarshal(raw, &root, foreignJSON); err != nil {
+	if err := json.Unmarshal(raw, &root, models.FromProvider); err != nil {
 		return nil, false
 	}
 	var out []headerParam
@@ -329,7 +330,7 @@ func headersFor(params []headerParam, args jsontext.Value) http.Header {
 		return nil
 	}
 	var root map[string]jsontext.Value
-	if json.Unmarshal(args, &root, foreignJSON) != nil {
+	if json.Unmarshal(args, &root, models.FromProvider) != nil {
 		return nil
 	}
 	h := http.Header{}
@@ -340,7 +341,7 @@ func headersFor(params []headerParam, args jsontext.Value) http.Header {
 		v, ok := root[p.path[0]]
 		for _, k := range p.path[1:] {
 			var m map[string]jsontext.Value
-			if !ok || json.Unmarshal(v, &m, foreignJSON) != nil {
+			if !ok || json.Unmarshal(v, &m, models.FromProvider) != nil {
 				ok = false
 				break
 			}
@@ -355,7 +356,7 @@ func headersFor(params []headerParam, args jsontext.Value) http.Header {
 		switch v = bytes.TrimSpace(v); v.Kind() {
 		case '"':
 			var x string
-			if json.Unmarshal(v, &x, foreignJSON) != nil {
+			if json.Unmarshal(v, &x, models.FromProvider) != nil {
 				continue
 			}
 			s = headerValue(x)
