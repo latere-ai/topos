@@ -89,7 +89,10 @@ A pattern is `<tool>` or `<tool>(<glob>)`. The glob is over the
 command for `bash` (`bash(git status*)`), the path for file tools
 (`write(docs/**)`), `domain:<host>` for `web_fetch`, and the tool's
 full name for MCP tools (`mcp__github__create_issue`). `*` matches any
-characters and `**` any path segments. In a command, `*` on
+characters and `**` any path segments. A file tool's path is matched
+cleaned and relative to the working directory, `../` before one outside
+it, and an absolute pattern against the absolute path; the call's own
+input is what the log and a decision service keep. In a command, `*` on
 `always_confirm` matches a newline too, so a command of several lines
 asks when one of them is listed; on `always_allow`, and in a pattern the
 person remembered, it does not, so a pattern written for one line allows

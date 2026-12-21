@@ -152,6 +152,66 @@ func TestACommandOfSeveralLines(t *testing.T) {
 	}
 }
 
+// TestAPathPatternMatchesTheFile: a pattern matches the file a call names,
+// however the call writes its path, and an absolute pattern the file's
+// absolute path.
+func TestAPathPatternMatchesTheFile(t *testing.T) {
+	list := func(allow bool, workdir, pattern string) Policy {
+		p := Policy{Mode: ModeConfirm, Workdir: workdir}
+		if allow {
+			p.AlwaysAllow = []string{pattern}
+		} else {
+			p.AlwaysConfirm = []string{pattern}
+		}
+		return p
+	}
+	const work = "/workspace"
+	for _, c := range []struct {
+		pattern, path string
+		matches       bool
+	}{
+		{"write(src/**)", "src/a.go", true},
+		{"write(src/**)", "./src/../src/a.go", true},
+		{"write(src/**)", "/workspace/src/a.go", true},
+		{"write(src/**)", "src/../.github/workflows/x.yml", false},
+		{"write(src/**)", "/workspace/src/../.github/x.yml", false},
+		{"write(src/**)", "/elsewhere/src/a.go", false},
+		{"write(*.md)", "/workspace/README.md", true},
+		{"write(*.md)", "docs/a.md", false},
+		{"write(**)", "/elsewhere/a.go", true},
+		{"write(/workspace/src/**)", "src/a.go", true},
+		{"write(/workspace/src/**)", "/workspace/./src/a.go", true},
+		{"write(/workspace/src/**)", "../workspace/src/a.go", true},
+		{"write(/workspace/src/**)", "deploy/a.go", false},
+		{"write(/etc/**)", "../etc/hosts", true},
+	} {
+		in := `{"path":"` + c.path + `"}`
+		want := map[bool]Verdict{true: VerdictAllow, false: VerdictAsk}[c.matches]
+		if v := decided(t, list(true, work, c.pattern), "write", in, machine.KindHost); v != want {
+			t.Errorf("%s on always_allow, %s: %s, want %s", c.pattern, c.path, v, want)
+		}
+		want = map[bool]Verdict{true: VerdictAsk, false: VerdictAllow}[c.matches]
+		if v := decided(t, list(false, work, c.pattern), "write", in, machine.KindCella); v != want {
+			t.Errorf("%s on always_confirm, %s: %s, want %s", c.pattern, c.path, v, want)
+		}
+	}
+	// A machine opened on demand has no directory yet: a confirm pattern
+	// asks for an absolute path that may be the one it names, and an allow
+	// pattern allows none.
+	for path, want := range map[string]Verdict{"/workspace/deploy/prod.yaml": VerdictAsk, "deploy/prod.yaml": VerdictAsk, "/workspace/src/a.go": VerdictAllow} {
+		if v := decided(t, list(false, "", "write(deploy/**)"), "write", `{"path":"`+path+`"}`, machine.KindCella); v != want {
+			t.Errorf("%s before the machine opens: %s, want %s", path, v, want)
+		}
+	}
+	if v := decided(t, list(true, "", "write(deploy/**)"), "write", `{"path":"/workspace/deploy/prod.yaml"}`, machine.KindHost); v != VerdictAsk {
+		t.Errorf("an allow pattern before the machine opens: %s", v)
+	}
+	// The path another tool names is not a file of the machine.
+	if v := decided(t, list(true, work, "mcp__wiki__save(/docs/*)"), "mcp__wiki__save", `{"path":"/docs/a"}`, machine.KindHost); v != VerdictAllow {
+		t.Errorf("a pattern for another tool's path: %s", v)
+	}
+}
+
 func TestGlobRegexpQuotesItsText(t *testing.T) {
 	if !globRegexp("git status (short)?", false, false).MatchString("git status (short)x") {
 		t.Fatal("a literal pattern with regexp characters")

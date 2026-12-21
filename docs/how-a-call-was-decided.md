@@ -39,6 +39,12 @@ alone, as for a value your client does not know.
 A rule is named by what the rule says: a pattern is the organization's
 or the person's own text, never the call's input.
 
+A pattern for a file tool, such as `write(src/**)`, matches the file
+that the call names, not the spelling of its path. For a relative
+pattern, Topos resolves the path and takes it relative to the working
+directory, so `./src/a.go` matches and `src/../deploy/a.yml` does not.
+An absolute pattern matches the absolute path.
+
 A `*` in a pattern for `bash`, such as `bash(*git push*)`, matches any
 characters. On `always_confirm` it also matches a line break, so a
 command of several lines asks when one of the lines is on the list. On

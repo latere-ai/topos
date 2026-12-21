@@ -149,7 +149,7 @@ func (p Policy) Settle(c Call, risk session.Risk) (Decision, bool) {
 	if t == (Thresholds{}) {
 		t = DefaultThresholds
 	}
-	if rule, ok := matchPattern(p.AlwaysConfirm, c.Name, subject, true); ok {
+	if rule, ok := p.matchPattern(p.AlwaysConfirm, c.Name, subject, true); ok {
 		return Decision{Verdict: VerdictAsk, Reason: "on the organization's always-confirm list", ReviewProbability: 1, DecidedBy: session.DecidedAlwaysConfirm, Rule: rule}, true
 	}
 	switch {
@@ -160,10 +160,10 @@ func (p Policy) Settle(c Call, risk session.Risk) (Decision, bool) {
 	case c.Props.Effect == tools.EffectNone || c.Props.Effect == tools.EffectRead:
 		return Decision{Verdict: VerdictAllow, Reason: "read-only", DecidedBy: session.DecidedReadOnly}, true
 	}
-	if rule, ok := matchPattern(p.AlwaysAllow, c.Name, subject, false); ok {
+	if rule, ok := p.matchPattern(p.AlwaysAllow, c.Name, subject, false); ok {
 		return Decision{Verdict: VerdictAllow, Reason: "on the always-allow list", DecidedBy: session.DecidedAlwaysAllow, Rule: rule}, true
 	}
-	if rule, ok := matchPattern(c.Remembered, c.Name, subject, false); ok {
+	if rule, ok := p.matchPattern(c.Remembered, c.Name, subject, false); ok {
 		return Decision{Verdict: VerdictAllow, Reason: "allowed earlier in this session", DecidedBy: session.DecidedRemembered, Rule: rule}, true
 	}
 	return Decision{}, false

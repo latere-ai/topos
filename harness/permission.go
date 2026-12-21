@@ -9,6 +9,8 @@ import (
 	"encoding/json/v2"
 	"fmt"
 	"net/url"
+	"path"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
@@ -17,6 +19,7 @@ import (
 
 	"latere.ai/x/topos/harness/tools"
 	"latere.ai/x/topos/machine"
+	"latere.ai/x/topos/memory"
 	"latere.ai/x/topos/models"
 	"latere.ai/x/topos/prompts"
 	"latere.ai/x/topos/session"
@@ -114,6 +117,10 @@ type Policy struct {
 	// machine no session network governs, where a fetch is decided by the
 	// mode alone.
 	Network *Network
+	// Workdir is the working directory of the machine the call runs on,
+	// which a file tool's path is matched under; empty while the machine
+	// is not open and its directory not known.
+	Workdir string
 }
 
 // Merge is the policy of a session from the agent's, p, and the
@@ -241,7 +248,7 @@ func memoryRisk() session.Risk {
 func (p Policy) decideMemory(name string, props tools.Properties, input jsontext.Value, machineKind string) Decision {
 	mode := ModeOn(p.Mode, machineKind)
 	readOnly := props.Effect == tools.EffectNone || props.Effect == tools.EffectRead
-	rule, listed := matchPattern(p.AlwaysConfirm, name, patternSubject(name, input), true)
+	rule, listed := p.matchPattern(p.AlwaysConfirm, name, patternSubject(name, input), true)
 	if slices.Contains(p.AlwaysConfirm, FeatureMemory) {
 		rule, listed = FeatureMemory, true
 	}
@@ -331,7 +338,7 @@ func (p Policy) Decide(name string, props tools.Properties, input jsontext.Value
 	if networked && mode != ModePlan && network.Verdict != VerdictAllow {
 		return network
 	}
-	if rule, ok := matchPattern(p.AlwaysConfirm, name, subject, true); ok {
+	if rule, ok := p.matchPattern(p.AlwaysConfirm, name, subject, true); ok {
 		if mode == ModePlan {
 			return Decision{Verdict: VerdictBlock, Reason: prompts.Text(prompts.CallPlanMode), DecidedBy: session.DecidedPlan}
 		}
@@ -364,10 +371,10 @@ func (p Policy) Decide(name string, props tools.Properties, input jsontext.Value
 	if networked {
 		return network
 	}
-	if rule, ok := matchPattern(p.AlwaysAllow, name, subject, false); ok {
+	if rule, ok := p.matchPattern(p.AlwaysAllow, name, subject, false); ok {
 		return Decision{Verdict: VerdictAllow, Reason: "on the always-allow list", DecidedBy: session.DecidedAlwaysAllow, Rule: rule}
 	}
-	if rule, ok := matchPattern(remembered, name, subject, false); ok {
+	if rule, ok := p.matchPattern(remembered, name, subject, false); ok {
 		return Decision{Verdict: VerdictAllow, Reason: "allowed earlier in this session", DecidedBy: session.DecidedRemembered, Rule: rule}
 	}
 	if machineKind == machine.KindCella && props.Effect == tools.EffectWrite {
@@ -400,25 +407,68 @@ func patternSubject(name string, input jsontext.Value) string {
 // matchPattern reports whether a call matches one of the patterns,
 // "<tool>" or "<tool>(<glob>)", and names the first that matched, which a
 // decision records as its rule. A pattern that names a thread tool by the
-// name it had before matches the tool's calls (spec 013). lines lets a
-// wildcard match a newline, which the patterns that ask do and the ones
-// that allow do not: a command of several lines asks when any of it is on
+// name it had before matches the tool's calls (spec 013). A wildcard of a
+// pattern that asks matches a newline, and one of a pattern that allows
+// does not: a command of several lines asks when any of it is on
 // always_confirm, and is allowed by no pattern written for one line.
-func matchPattern(patterns []string, name, subject string, lines bool) (string, bool) {
+//
+// The path of a file tool is matched as the file it names and not as the
+// call writes it: cleaned and relative to the working directory, or
+// absolute for an absolute pattern.
+func (p Policy) matchPattern(patterns []string, name, subject string, asks bool) (string, bool) {
 	pathLike := name != "bash" && name != "web_fetch"
-	for _, p := range patterns {
-		tool, glob, hasGlob := strings.Cut(p, "(")
+	file := slices.Contains(fileTools, name)
+	rel, abs := subject, ""
+	if file {
+		rel, abs = p.paths(subject)
+	}
+	for _, pattern := range patterns {
+		tool, glob, hasGlob := strings.Cut(pattern, "(")
 		if tool != name && ToolName(tool) != name {
 			continue
 		}
 		if !hasGlob {
-			return p, true
+			return pattern, true
 		}
-		if globRegexp(strings.TrimSuffix(glob, ")"), pathLike, lines).MatchString(subject) {
-			return p, true
+		glob, subject = strings.TrimSuffix(glob, ")"), rel
+		switch {
+		case file && path.IsAbs(glob):
+			subject = abs
+		case file && asks && p.Workdir == "" && abs != "" && !memory.Under(abs):
+			// Where the working directory ends in an absolute path is not
+			// known yet, so the pattern asks for it wherever it may.
+			glob = "**/" + glob
+		}
+		if globRegexp(glob, pathLike, asks).MatchString(subject) {
+			return pattern, true
 		}
 	}
 	return "", false
+}
+
+// fileTools are the tools whose path is a file or a directory of the
+// machine.
+var fileTools = []string{tools.NameRead, tools.NameWrite, tools.NameEdit, tools.NameGrep, tools.NameGlob}
+
+// paths are the two forms of the path a file tool's call names: relative
+// to the working directory, with a leading ".." for one outside it, and
+// absolute. While the working directory is not known, a relative path has
+// no absolute form, and an absolute one is itself in both.
+func (p Policy) paths(name string) (rel, abs string) {
+	abs = path.Clean(name)
+	switch {
+	case !path.IsAbs(name) && p.Workdir == "":
+		return abs, ""
+	case p.Workdir == "":
+		return abs, abs
+	case !path.IsAbs(name):
+		abs = path.Join(p.Workdir, name)
+	}
+	rel, err := filepath.Rel(p.Workdir, abs)
+	if err != nil {
+		return abs, abs
+	}
+	return filepath.ToSlash(rel), abs
 }
 
 // globRegexp compiles a pattern glob. For a path "*" stays within one

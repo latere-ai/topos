@@ -1933,6 +1933,7 @@ func (t *turn) plan(ctx context.Context, res models.Result, limit int64) (stepPl
 		policy := t.h.c.Policy
 		policy.Mode = mode
 		policy.Network = network
+		policy.Workdir = reaching.Workdir
 		_, question := tool.(questionTool)
 		if question {
 			// The rules of a question the schema cannot state are checked
