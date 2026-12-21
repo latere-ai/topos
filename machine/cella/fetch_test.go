@@ -34,7 +34,7 @@ func fetchServer(t *testing.T) *httptest.Server {
 	t.Helper()
 	mux := http.NewServeMux()
 	mux.HandleFunc("/page", func(w http.ResponseWriter, r *http.Request) {
-		if r.Header.Get("Accept") != fetchAccept || r.Header.Get("User-Agent") != fetchUserAgent || r.Method != http.MethodGet {
+		if r.Header.Get("Accept") != machine.FetchAccept || r.Header.Get("User-Agent") != machine.FetchUserAgent || r.Method != http.MethodGet {
 			http.Error(w, "bad request headers", http.StatusBadRequest)
 			return
 		}

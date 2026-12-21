@@ -15,6 +15,15 @@ const (
 	FetchMaxBody   = 10 << 20
 )
 
+// What a Fetcher sends with every request.
+const (
+	// FetchAccept prefers Markdown, which sites that negotiate for agents
+	// serve, then HTML and plain text.
+	FetchAccept = "text/markdown, text/html;q=0.9, text/plain;q=0.8, */*;q=0.5"
+	// FetchUserAgent names the fetcher to the sites it reaches.
+	FetchUserAgent = "topos-web-fetch/1"
+)
+
 // Fetcher is a machine that can fetch a URL from inside its own network
 // boundary. web_fetch reaches the network only through it, so a fetch
 // on a Cella machine runs in the sandbox and never from the runner's

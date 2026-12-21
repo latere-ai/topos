@@ -24,13 +24,6 @@ var (
 	fetchMaxBody   = int64(machine.FetchMaxBody)
 )
 
-// fetchAccept and fetchUserAgent are the host machine's: Markdown first,
-// which sites that negotiate for agents serve, then HTML and plain text.
-const (
-	fetchAccept    = "text/markdown, text/html;q=0.9, text/plain;q=0.8, */*;q=0.5"
-	fetchUserAgent = "topos-web-fetch/1"
-)
-
 // fetchScript fetches $TOPOS_FETCH_URL with curl inside the sandbox, so
 // Cella's egress gateway decides what it reaches. The body goes through
 // head, which keeps one byte past the limit so a longer body reads as
@@ -86,8 +79,8 @@ func (m *Machine) Fetch(ctx context.Context, r machine.FetchRequest) (machine.Fe
 			"TOPOS_FETCH_DIR":       path.Join(m.SpillDir(), "fetch"),
 			"TOPOS_FETCH_REDIRECTS": strconv.Itoa(fetchRedirects),
 			"TOPOS_FETCH_SECONDS":   strconv.FormatFloat(fetchTimeout.Seconds(), 'f', 3, 64),
-			"TOPOS_FETCH_ACCEPT":    fetchAccept,
-			"TOPOS_FETCH_AGENT":     fetchUserAgent,
+			"TOPOS_FETCH_ACCEPT":    machine.FetchAccept,
+			"TOPOS_FETCH_AGENT":     machine.FetchUserAgent,
 			"TOPOS_FETCH_LIMIT":     strconv.FormatInt(fetchMaxBody+1, 10),
 		},
 		// curl holds to the fetch's own timeout; this bounds the script

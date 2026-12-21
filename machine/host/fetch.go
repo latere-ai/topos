@@ -25,13 +25,6 @@ var (
 	fetchMaxBody   = int64(machine.FetchMaxBody)
 )
 
-// fetchAccept prefers Markdown, which sites that negotiate for agents
-// serve, then HTML and plain text.
-const fetchAccept = "text/markdown, text/html;q=0.9, text/plain;q=0.8, */*;q=0.5"
-
-// fetchUserAgent names the fetcher to the sites it reaches.
-const fetchUserAgent = "topos-web-fetch/1"
-
 // fetchClient is the client of every host fetch: traced, and refusing a
 // redirect past the limit or to a scheme other than http and https.
 var fetchClient = &http.Client{
@@ -123,8 +116,8 @@ func (h *Host) Fetch(ctx context.Context, r machine.FetchRequest) (res machine.F
 	if err != nil {
 		return machine.FetchResult{}, fmt.Errorf("machine: the request: %w", err)
 	}
-	req.Header.Set("Accept", fetchAccept)
-	req.Header.Set("User-Agent", fetchUserAgent)
+	req.Header.Set("Accept", machine.FetchAccept)
+	req.Header.Set("User-Agent", machine.FetchUserAgent)
 	resp, err := client.Do(req)
 	if err != nil {
 		return machine.FetchResult{}, fetchError(ctx, fctx, err)
