@@ -49,7 +49,7 @@ func BeforeLimits(t *testing.T, r manifest.Resolved) Before {
 // at, with what was stored.
 func ApplyBeforeLimits(t *testing.T, st store.Store, owner string) (manifest.Resolved, Before) {
 	t.Helper()
-	rs, err := manifest.Resolve(t.Context(), []byte(LimitsManifest), manifest.Options{Lookup: store.Lookup(st, owner)})
+	rs, err := manifest.Resolve(t.Context(), []byte(LimitsManifest), manifest.Options{Lookup: store.LookupIn(st, owner, owner)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -85,7 +85,7 @@ func RenamedLimits(t *testing.T, st store.Store, owner string, r manifest.Resolv
 	if v.Digest != r.Digest || !bytes.Equal(v.Doc, doc) || !bytes.Equal(v.Bundle, bundle) {
 		t.Fatalf("the version after the rename: digest %s, want %s\n%s\nwant\n%s", v.Digest, r.Digest, v.Bundle, bundle)
 	}
-	rs, err := manifest.Resolve(t.Context(), []byte(LimitsManifest), manifest.Options{Lookup: store.Lookup(st, owner)})
+	rs, err := manifest.Resolve(t.Context(), []byte(LimitsManifest), manifest.Options{Lookup: store.LookupIn(st, owner, owner)})
 	if err != nil {
 		t.Fatal(err)
 	}

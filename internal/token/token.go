@@ -114,11 +114,8 @@ func parseKey(text string) (crypto.Signer, error) {
 // Issuer is the iss of every token the signer signs.
 func (s *Signer) Issuer() string { return s.issuer }
 
-// KeyID is the kid every token names: the RFC 7638 thumbprint of the
-// public key.
-func (s *Signer) KeyID() string { return s.kid }
-
-// LocalKey is the public half as the shared validator holds it.
+// LocalKey is the public half as the shared validator holds it, by the kid
+// every token names: the RFC 7638 thumbprint of the public key.
 func (s *Signer) LocalKey() jwt.LocalKey {
 	return jwt.LocalKey{KeyID: s.kid, Key: s.key.Public()}
 }

@@ -112,7 +112,7 @@ func (c *call) resumed(s session.Session, reason string, max *int64) error {
 	if err != nil {
 		return err
 	}
-	if _, err := c.s.append(ctx, s.ID, ev); err != nil {
+	if err := c.s.append(ctx, s.ID, ev); err != nil {
 		return err
 	}
 	c.s.o.Notify()

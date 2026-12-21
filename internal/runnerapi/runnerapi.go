@@ -432,7 +432,7 @@ func (s *Server) claim(w http.ResponseWriter, r *http.Request) error {
 		out = append(out, Claimed{SessionID: c.ID, Generation: cl.gen, ExpiresAt: cl.expires.UTC()})
 	}
 	s.mu.Unlock()
-	return reply(w, http.StatusOK, out)
+	return reply(w, out)
 }
 
 // giveBack releases the leases of claims no runner received.
@@ -484,7 +484,7 @@ func (s *Server) renew(w http.ResponseWriter, r *http.Request) error {
 	c.expires = s.o.Now().Add(s.o.TTL)
 	exp := c.expires
 	s.mu.Unlock()
-	return reply(w, http.StatusOK, Renewed{ExpiresAt: exp.UTC()})
+	return reply(w, Renewed{ExpiresAt: exp.UTC()})
 }
 
 // drop forgets a claim whose lease ended.
@@ -544,7 +544,7 @@ func (s *Server) tokens(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	return reply(w, http.StatusOK, Token{Token: cred.Value, ExpiresAt: cred.ExpiresAt.UTC()})
+	return reply(w, Token{Token: cred.Value, ExpiresAt: cred.ExpiresAt.UTC()})
 }
 
 // failover answers a runner's failover question under its lease (spec
@@ -577,13 +577,13 @@ func (s *Server) failover(w http.ResponseWriter, r *http.Request) error {
 		standing = *req.Standing
 	}
 	if s.o.Failover == nil {
-		return reply(w, http.StatusOK, FailoverAnswer{Model: standing})
+		return reply(w, FailoverAnswer{Model: standing})
 	}
 	next, err := s.o.Failover(r.Context(), id, standing, req.Failed, req.Reason, req.Detail)
 	if err != nil {
 		return &wireError{CodeNoFailover, http.StatusBadGateway, err.Error()}
 	}
-	return reply(w, http.StatusOK, FailoverAnswer{Model: next})
+	return reply(w, FailoverAnswer{Model: next})
 }
 
 // title answers a runner's title question under its lease (spec 083)
@@ -614,7 +614,7 @@ func (s *Server) title(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return &wireError{CodeNoTitle, http.StatusForbidden, err.Error()}
 	}
-	return reply(w, http.StatusOK, TitleAnswer{Model: m})
+	return reply(w, TitleAnswer{Model: m})
 }
 
 // The actions of the trigger and wake tools' route: the paths' last
@@ -680,7 +680,7 @@ func (s *Server) triggers(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return refusedTrigger(err)
 	}
-	return reply(w, http.StatusOK, a)
+	return reply(w, a)
 }
 
 // conversations answers a read of a session's folder of conversations
@@ -718,14 +718,14 @@ func (s *Server) conversations(w http.ResponseWriter, r *http.Request) error {
 		if a.Files, a.More, err = reach.ListConversations(r.Context(), req.Folder); err != nil {
 			return err
 		}
-		return reply(w, http.StatusOK, a)
+		return reply(w, a)
 	}
 	file, text, err := reach.ReadConversation(r.Context(), req.Folder, req.File)
 	if err != nil {
 		return err
 	}
 	a.File, a.Text = &file, string(text)
-	return reply(w, http.StatusOK, a)
+	return reply(w, a)
 }
 
 // refusedTrigger is a refusal as the wire carries it, and any other error
@@ -760,7 +760,7 @@ func (s *Server) append(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	return reply(w, http.StatusOK, Appended{LastSeq: last})
+	return reply(w, Appended{LastSeq: last})
 }
 
 // deltas publishes a runner's live deltas to the streams that follow
@@ -803,7 +803,7 @@ func (s *Server) get(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	return reply(w, http.StatusOK, sess)
+	return reply(w, sess)
 }
 
 func (s *Server) events(w http.ResponseWriter, r *http.Request) error {
@@ -818,7 +818,7 @@ func (s *Server) events(w http.ResponseWriter, r *http.Request) error {
 	if evs == nil {
 		evs = []session.Event{}
 	}
-	return reply(w, http.StatusOK, evs)
+	return reply(w, evs)
 }
 
 func seqQuery(r *http.Request) (uint64, int, error) {
@@ -978,13 +978,12 @@ func decode(r *http.Request, v any) error {
 	return nil
 }
 
-func reply(w http.ResponseWriter, status int, v any) error {
+func reply(w http.ResponseWriter, v any) error {
 	b, err := session.Marshal(v)
 	if err != nil {
 		return err
 	}
 	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(status)
 	_, err = w.Write(append(b, '\n'))
 	return err
 }

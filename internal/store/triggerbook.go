@@ -646,7 +646,7 @@ func (b *TriggerBook) Runs(_ context.Context, owner string, since time.Time) ([]
 			}
 		}
 	}
-	slices.SortFunc(out, compareRuns)
+	slices.SortFunc(out, CompareRuns)
 	return out, nil
 }
 
@@ -681,8 +681,8 @@ func (b *TriggerBook) PruneRuns(_ context.Context, before time.Time) error {
 	return nil
 }
 
-// compareRuns orders runs by time, those of one time by firing id and
+// CompareRuns orders runs by time, those of one time by firing id and
 // then by scope, as Runs lists them.
-func compareRuns(a, b Run) int {
+func CompareRuns(a, b Run) int {
 	return cmp.Or(a.At.Compare(b.At), cmp.Compare(a.FiringID, b.FiringID), cmp.Compare(a.Scope, b.Scope))
 }

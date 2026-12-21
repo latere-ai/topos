@@ -103,7 +103,7 @@ func TestReopenReadsEverythingBack(t *testing.T) {
 			t.Fatalf("version %d after reopening %+v, before %+v", v.Version, v, was)
 		}
 	}
-	a, err := store.Lookup(again, "alice").Agent(t.Context(), id+"@1")
+	a, err := store.LookupIn(again, "alice", "alice").Agent(t.Context(), id+"@1")
 	if err != nil || a.Status.Version != 1 {
 		t.Fatalf("the first version after reopening: %+v, %v", a, err)
 	}

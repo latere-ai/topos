@@ -197,15 +197,12 @@ func FindTrigger(ctx context.Context, t Triggers, owner, ref string) (Trigger, e
 	return t.TriggerByName(ctx, owner, ref)
 }
 
-// Lookup answers the resolver from the agents and triggers a store
-// keeps, a name read within owner's own objects as FindAgent reads it. A
-// ref of agent_<id>@<n> is that version, any other the latest. The kinds
-// whose stores are not built yet hold nothing.
-func Lookup(st Store, owner string) manifest.Lookup { return LookupIn(st, owner, owner) }
-
-// LookupIn is Lookup with an agent name read within agents' objects and a
-// trigger name within triggers': an agent's names are its context's, a
-// trigger's its person's (spec 036).
+// LookupIn answers the resolver from the agents and triggers a store
+// keeps, an agent name read within agents' objects as FindAgent reads it
+// and a trigger name within triggers': an agent's names are its context's,
+// a trigger's its person's (spec 036). A ref of agent_<id>@<n> is that
+// version, any other the latest. The kinds whose stores are not built yet
+// hold nothing.
 func LookupIn(st Store, agents, triggers string) manifest.Lookup {
 	return lookup{a: st, t: st, agents: agents, triggers: triggers}
 }

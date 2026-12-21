@@ -4,7 +4,6 @@
 package server
 
 import (
-	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -320,7 +319,7 @@ func (s *Server) runsOf(ctx context.Context, t store.Trigger, doc *v1.Trigger, o
 			ran = append(ran, r)
 		}
 	}
-	slices.SortFunc(mine, compareRuns)
+	slices.SortFunc(mine, store.CompareRuns)
 	if n := len(mine); n > trigger.MaxRunsListed {
 		mine, item.MoreRuns = mine[n-trigger.MaxRunsListed:], true
 	}
@@ -328,7 +327,7 @@ func (s *Server) runsOf(ctx context.Context, t store.Trigger, doc *v1.Trigger, o
 		item.Runs = append(item.Runs, triggerRun{FiringID: r.FiringID, Scope: r.Scope, At: r.At, Outcome: r.Outcome, Reason: r.Reason, SessionID: r.SessionID, Wake: r.Wake,
 			CostUSDMicro: r.CostUSDMicro, Ended: r.Ended})
 	}
-	slices.SortFunc(ran, compareRuns)
+	slices.SortFunc(ran, store.CompareRuns)
 	if n := len(ran); n > 0 {
 		recent := ran[max(n-trigger.PaceLooks, 0):]
 		var sum int64
@@ -371,10 +370,4 @@ func maxTime(a, b time.Time) time.Time {
 		return a
 	}
 	return b
-}
-
-// compareRuns orders runs by time, those of one time by firing id and
-// then by scope.
-func compareRuns(a, b store.Run) int {
-	return cmp.Or(a.At.Compare(b.At), cmp.Compare(a.FiringID, b.FiringID), cmp.Compare(a.Scope, b.Scope))
 }

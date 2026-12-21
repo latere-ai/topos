@@ -106,11 +106,11 @@ func triggers(t *testing.T, f Factory) {
 		t.Fatal(err)
 	}
 
-	l := store.Lookup(st, "alice")
+	l := store.LookupIn(st, "alice", "alice")
 	if doc, err := l.Trigger(ctx, "nightly"); err != nil || doc.Status.ID != tr.ID || doc.Metadata.DisplayName != "Nightly" {
 		t.Fatalf("the lookup of alice's trigger: %+v, %v", doc, err)
 	}
-	if _, err := store.Lookup(st, "carol").Trigger(ctx, "nightly"); !errors.Is(err, store.ErrNotFound) {
+	if _, err := store.LookupIn(st, "carol", "carol").Trigger(ctx, "nightly"); !errors.Is(err, store.ErrNotFound) {
 		t.Fatalf("carol's lookup of another owner's name: %v", err)
 	}
 

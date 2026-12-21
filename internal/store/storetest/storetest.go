@@ -82,7 +82,7 @@ func Run(t *testing.T, f Factory) {
 func Apply(t *testing.T, st store.Store, owner, name, instructions string) manifest.Resolved {
 	t.Helper()
 	doc := fmt.Sprintf("apiVersion: topos.latere.ai/v1\nkind: Agent\nmetadata:\n  name: %s\nspec:\n  model: {name: claude-haiku-4-5}\n  instructions: %q\n", name, instructions)
-	rs, err := manifest.Resolve(t.Context(), []byte(doc), manifest.Options{Lookup: store.Lookup(st, owner)})
+	rs, err := manifest.Resolve(t.Context(), []byte(doc), manifest.Options{Lookup: store.LookupIn(st, owner, owner)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -182,15 +182,15 @@ func namesPerOwner(t *testing.T, f Factory) {
 		t.Fatalf("another owner's name: %v, a name nobody holds: %v", err, none)
 	}
 	for owner, instructions := range map[string]string{"alice": "Alice's.", "bob": "Bob's."} {
-		a, err := store.Lookup(st, owner).Agent(t.Context(), "coding-agent")
+		a, err := store.LookupIn(st, owner, owner).Agent(t.Context(), "coding-agent")
 		if err != nil || a.Spec.Instructions != instructions {
 			t.Fatalf("%s's Lookup of coding-agent = %+v, %v", owner, a, err)
 		}
 	}
-	if _, err := store.Lookup(st, "carol").Agent(t.Context(), "coding-agent"); !errors.Is(err, store.ErrNotFound) {
+	if _, err := store.LookupIn(st, "carol", "carol").Agent(t.Context(), "coding-agent"); !errors.Is(err, store.ErrNotFound) {
 		t.Fatalf("carol's Lookup of another owner's name: %v", err)
 	}
-	if a, err := store.Lookup(st, "carol").Agent(t.Context(), theirs.ID+"@1"); err != nil || a.Status.ID != theirs.ID {
+	if a, err := store.LookupIn(st, "carol", "carol").Agent(t.Context(), theirs.ID+"@1"); err != nil || a.Status.ID != theirs.ID {
 		t.Fatalf("carol's Lookup of a pinned id: %+v, %v", a, err)
 	}
 	if again := Apply(t, st, "bob", "coding-agent", "Bob's, closer."); again.Agent.Status.ID != theirs.ID || again.Agent.Status.Version != 2 {
@@ -473,7 +473,7 @@ func lookup(t *testing.T, f Factory) {
 	st := f(t, NewClock().Now)
 	id := Apply(t, st, "alice", "reviewer", "one").Agent.Status.ID
 	Apply(t, st, "alice", "reviewer", "two")
-	l := store.Lookup(st, "alice")
+	l := store.LookupIn(st, "alice", "alice")
 	for ref, version := range map[string]int{"reviewer": 2, id: 2, id + "@1": 1} {
 		a, err := l.Agent(t.Context(), ref)
 		if err != nil || a.Status.Version != version || a.Status.ID != id {

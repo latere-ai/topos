@@ -45,7 +45,7 @@ func TestDecodeReadsARunnerRequest(t *testing.T) {
 // client: no status, no header, no partial body.
 func TestReplyWritesNothingForAValueItCannotEncode(t *testing.T) {
 	w := httptest.NewRecorder()
-	if err := reply(w, http.StatusOK, math.NaN()); err == nil {
+	if err := reply(w, math.NaN()); err == nil {
 		t.Fatal("NaN was encoded")
 	}
 	if w.Body.Len() != 0 || w.Header().Get("Content-Type") != "" {

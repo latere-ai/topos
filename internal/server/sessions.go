@@ -684,7 +684,7 @@ func (s *Server) create(ctx context.Context, q asker, in creation) (session.Sess
 	if err != nil {
 		return session.Session{}, err
 	}
-	if _, err := s.append(ctx, sess.ID, ev); err != nil {
+	if err := s.append(ctx, sess.ID, ev); err != nil {
 		return session.Session{}, err
 	}
 	if sess, err = s.o.Sessions.Get(ctx, sess.ID); err != nil {
@@ -1278,12 +1278,8 @@ var errEnded = errors.New("the session ended")
 
 // append appends one event after the session's last, following the log
 // when another writer appended first.
-func (s *Server) append(ctx context.Context, id string, ev session.Event) (session.Event, error) {
-	batch := []session.Event{ev}
-	if err := s.appendBatch(ctx, id, batch); err != nil {
-		return session.Event{}, err
-	}
-	return batch[0], nil
+func (s *Server) append(ctx context.Context, id string, ev session.Event) error {
+	return s.appendBatch(ctx, id, []session.Event{ev})
 }
 
 // appendBatch appends batch after the session's last event as one

@@ -46,15 +46,16 @@ func TestSignedTokensVerifyUnderTheSharedValidator(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if s.Issuer() != issuer || s.LocalKey().KeyID != s.KeyID() {
-			t.Fatalf("%s: issuer %q, kid %q", alg, s.Issuer(), s.KeyID())
+		kid := s.LocalKey().KeyID
+		if s.Issuer() != issuer || kid == "" {
+			t.Fatalf("%s: issuer %q, kid %q", alg, s.Issuer(), kid)
 		}
 		raw, err := s.Sign("admin", "topos", time.Hour)
 		if err != nil {
 			t.Fatal(err)
 		}
 		h, err := jwt.ParseHeader(raw)
-		if err != nil || h.Alg != alg || h.KID != s.KeyID() {
+		if err != nil || h.Alg != alg || h.KID != kid {
 			t.Fatalf("%s: header %+v, %v", alg, h, err)
 		}
 		v := jwt.New(jwt.Config{LocalIssuer: issuer, LocalKeys: []jwt.LocalKey{s.LocalKey()}, Audiences: []string{"topos"}, RequireIssuedAt: true, Now: clock})
@@ -69,7 +70,7 @@ func TestSignedTokensVerifyUnderTheSharedValidator(t *testing.T) {
 		var set struct {
 			Keys []map[string]string `json:"keys"`
 		}
-		if err := json.Unmarshal(s.JWKS(), &set); err != nil || len(set.Keys) != 1 || set.Keys[0]["kid"] != s.KeyID() || set.Keys[0]["alg"] != alg {
+		if err := json.Unmarshal(s.JWKS(), &set); err != nil || len(set.Keys) != 1 || set.Keys[0]["kid"] != kid || set.Keys[0]["alg"] != alg {
 			t.Fatalf("%s: key set %s, %v", alg, s.JWKS(), err)
 		}
 	}
