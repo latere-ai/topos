@@ -658,6 +658,13 @@ func (t *turn) message(ctx context.Context, callID, thread, content string, end 
 	if !ok {
 		return errorResult(CodeSubagentNotFound, prompts.Render(prompts.SubagentNotStarted, prompts.Data{"Thread": thread})), nil
 	}
+	// Another message of the step may be driving the thread, and may end
+	// it, so the thread is read once this one has its place.
+	leave, err := t.sh.hold(ctx, thread)
+	if err != nil {
+		return tools.Result{}, err
+	}
+	defer leave()
 	if t.ended(thread) {
 		return errorResult(CodeSubagentNotFound, prompts.Render(prompts.SubagentEnded, prompts.Data{"Thread": thread})), nil
 	}
@@ -904,6 +911,29 @@ func settled(evs []session.Event, thread string, driven uint64) (bool, string) {
 		return true, session.FinalText(evs, thread)
 	}
 	return false, ""
+}
+
+// hold waits until no other call drives the thread and takes it for the
+// caller, which gives it back with the function returned: a thread holds
+// one conversation, so two messages of one step run one after the other.
+// It gives up when ctx ends.
+func (s *shared) hold(ctx context.Context, thread string) (func(), error) {
+	s.mu.Lock()
+	if s.driving == nil {
+		s.driving = map[string]chan struct{}{}
+	}
+	place, ok := s.driving[thread]
+	if !ok {
+		place = make(chan struct{}, 1)
+		s.driving[thread] = place
+	}
+	s.mu.Unlock()
+	select {
+	case place <- struct{}{}:
+		return func() { <-place }, nil
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
 }
 
 // claim takes a place among the session's running threads.

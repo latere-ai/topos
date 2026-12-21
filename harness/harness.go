@@ -578,8 +578,10 @@ func (t *turn) appendLocked(ctx context.Context, batch []session.Event) error {
 type shared struct {
 	mu     sync.Mutex
 	events []session.Event
-	// running counts the threads running a turn now.
+	// running counts the threads running a turn now, and driving holds the
+	// place of the one call at a time that drives each (hold).
 	running int
+	driving map[string]chan struct{}
 	// delivering serializes the threads' writes of a message's files,
 	// and undeliverable holds the files this turn could not write.
 	delivering    sync.Mutex

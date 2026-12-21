@@ -11,7 +11,9 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"latere.ai/x/pkg/llmdialect/ir"
 	"latere.ai/x/pkg/llmdialect/lux"
@@ -545,5 +547,57 @@ func TestAPausedMessageStillEndsItsSubagent(t *testing.T) {
 	}
 	if !e.hasEnded(e.all(), id) {
 		t.Fatal("the subagent was not ended")
+	}
+}
+
+// TestTwoMessagesToOneSubagentRunInTurn: two messages of one step to one
+// subagent run one after the other, each answered by its own request, and
+// the second request holds the first's answer.
+func TestTwoMessagesToOneSubagentRunInTurn(t *testing.T) {
+	e := setup(t, withReviewer(nil))
+	ctx := t.Context()
+	both := luxstub.Reply{Response: ir.Response{Model: model, StopReason: ir.StopToolUse}, Respond: func(_ *ir.Request, r *ir.Response) {
+		id, _ := e.thread(e.all())
+		r.Blocks = []ir.Block{
+			call("toolu_a", ToolSendMessage, `{"to":"`+id+`","message":"Question A"}`),
+			call("toolu_b", ToolSendMessage, `{"to":"`+id+`","message":"Question B"}`),
+		}
+	}}
+	e.stub.Script(model, reply(ir.StopToolUse, spawnCall("toolu_s", `{"subagent":"reviewer","task":"Review."}`)), both, reply(ir.StopEndTurn, text("done")))
+	var running atomic.Int32
+	answer := func(words string, questions int) luxstub.Reply {
+		r := reply(ir.StopEndTurn, text(words))
+		r.Expect = func(req *ir.Request) error {
+			defer running.Add(-1)
+			if running.Add(1) > 1 {
+				return errors.New("two requests of one thread at once")
+			}
+			time.Sleep(50 * time.Millisecond)
+			asked := 0
+			for _, m := range req.Messages {
+				for _, b := range m.Blocks {
+					asked += strings.Count(b.Text, "Question ")
+				}
+			}
+			if asked != questions {
+				return fmt.Errorf("%q answers %d questions, want %d", words, asked, questions)
+			}
+			return nil
+		}
+		return r
+	}
+	e.stub.Script(reviewerModel, answer("ready", 0), answer("answer one", 1), answer("answer two", 2))
+	e.send(ctx, "Go.")
+	if out := e.turn(ctx); out.StopReason != session.StopEndTurn {
+		t.Fatalf("outcome %+v", out)
+	}
+	var got []string
+	for _, r := range e.parentResults(t)[1:] {
+		words, _, _ := strings.Cut(r.Content[0].Text, "\n")
+		got = append(got, words)
+	}
+	slices.Sort(got)
+	if !slices.Equal(got, []string{"answer one", "answer two"}) {
+		t.Fatalf("the answers of the two messages: %q", got)
 	}
 }
