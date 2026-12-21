@@ -359,7 +359,7 @@ func TestErrorsAreClassifiedForRetry(t *testing.T) {
 // as one to send again, and one whose events arrive slowly but within the
 // limit runs to its end.
 func TestASilentRequestIsGivenUpAndRetried(t *testing.T) {
-	const limit, pause = 600 * time.Millisecond, 250 * time.Millisecond
+	const limit, pause = 1500 * time.Millisecond, 600 * time.Millisecond
 	events := []string{
 		`data: {"id":"c1","model":"m","choices":[{"index":0,"delta":{"role":"assistant","content":"Hel"},"finish_reason":null}]}` + "\n\n",
 		`data: {"id":"c1","model":"m","choices":[{"index":0,"delta":{"content":"lo"},"finish_reason":null}]}` + "\n\n",
@@ -406,7 +406,7 @@ func TestASilentRequestIsGivenUpAndRetried(t *testing.T) {
 			var err error
 			select {
 			case err = <-answered:
-			case <-time.After(20 * limit):
+			case <-time.After(10 * limit):
 				t.Fatal("the request is never given up")
 			}
 			if c.sent == len(events) {
@@ -416,7 +416,7 @@ func TestASilentRequestIsGivenUpAndRetried(t *testing.T) {
 				return
 			}
 			var te *models.TransportError
-			if !errors.As(err, &te) || !models.Retryable(err) || !strings.Contains(err.Error(), "nothing arrived for 600ms") {
+			if !errors.As(err, &te) || !models.Retryable(err) || !strings.Contains(err.Error(), "nothing arrived for 1.5s") {
 				t.Fatalf("a silent request failed with %v, retryable %v", err, models.Retryable(err))
 			}
 		})
