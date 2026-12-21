@@ -191,14 +191,39 @@ func grep(ctx context.Context, fsys fs.FS, base, rel string, q SearchRequest) (S
 	return res, nil
 }
 
+// openRegular opens a regular file, or the one a symbolic link names.
+// Anything else is refused before it is opened: the open of a named pipe
+// waits for a writer, whatever becomes of the search.
+func openRegular(fsys fs.FS, name string) (fs.File, error) {
+	info, err := fs.Stat(fsys, name)
+	if err != nil {
+		return nil, err
+	}
+	if !info.Mode().IsRegular() {
+		return nil, &fs.PathError{Op: "open", Path: name, Err: errors.New("not a regular file")}
+	}
+	return fsys.Open(name)
+}
+
 // readText returns a file's content, or false for a file that cannot be
-// read or is binary; grep passes over both.
+// read, is not a regular one, or is binary; grep passes over all of them.
+// A binary file is told by its first bytes, and no more of it is read.
 func readText(fsys fs.FS, name string) ([]byte, bool) {
-	b, err := fs.ReadFile(fsys, name)
-	if err != nil || bytes.IndexByte(b[:min(len(b), binarySniff)], 0) >= 0 {
+	f, err := openRegular(fsys, name)
+	if err != nil {
 		return nil, false
 	}
-	return b, true
+	b, err := io.ReadAll(io.LimitReader(f, binarySniff))
+	text := err == nil && bytes.IndexByte(b, 0) < 0
+	if text {
+		var rest []byte
+		rest, err = io.ReadAll(f)
+		b = append(b, rest...)
+	}
+	if cerr := f.Close(); err != nil || cerr != nil {
+		return nil, false
+	}
+	return b, text
 }
 
 // modTime returns an entry's modification time, or false for an entry
@@ -426,7 +451,7 @@ func (ig *ignores) loadParents(fsys fs.FS, rel string) error {
 
 // load reads dir's .gitignore; a directory without one adds no rules.
 func (ig *ignores) load(fsys fs.FS, dir string) (err error) {
-	f, oerr := fsys.Open(path.Join(dir, ".gitignore"))
+	f, oerr := openRegular(fsys, path.Join(dir, ".gitignore"))
 	if oerr != nil {
 		return nil
 	}

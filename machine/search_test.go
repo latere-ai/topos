@@ -4,6 +4,7 @@
 package machine
 
 import (
+	"io/fs"
 	"slices"
 	"strings"
 	"testing"
@@ -117,6 +118,51 @@ func TestGrepAnchorsAreALines(t *testing.T) {
 				}
 			}
 		}
+	}
+}
+
+// countingFS counts the bytes read from its files.
+type countingFS struct {
+	fs.FS
+	read int
+}
+
+type countingFile struct {
+	fs.File
+	fsys *countingFS
+}
+
+func (c *countingFS) Open(name string) (fs.File, error) {
+	f, err := c.FS.Open(name)
+	if err != nil {
+		return nil, err
+	}
+	return countingFile{f, c}, nil
+}
+
+func (c *countingFS) ReadDir(name string) ([]fs.DirEntry, error) { return fs.ReadDir(c.FS, name) }
+
+func (f countingFile) Read(b []byte) (int, error) {
+	n, err := f.File.Read(b)
+	f.fsys.read += n
+	return n, err
+}
+
+// TestGrepReadsNoBinaryFileWhole: a binary file is told by its first
+// bytes, and a text file is read to its end.
+func TestGrepReadsNoBinaryFileWhole(t *testing.T) {
+	filler := strings.Repeat("x", 1<<20)
+	fsys := &countingFS{FS: fstest.MapFS{"data.db": {Data: []byte("\x00" + filler + "needle")}}}
+	res, err := SearchFS(t.Context(), fsys, "/w", ".", SearchRequest{Kind: SearchGrep, Pattern: "needle"})
+	if err != nil || len(res.Lines) != 0 || fsys.read > binarySniff {
+		t.Fatalf("%v, %v after %d bytes", res.Lines, err, fsys.read)
+	}
+	if fsys.read == 0 {
+		t.Fatal("the binary file was not read at all")
+	}
+	fsys.FS = fstest.MapFS{"long.txt": {Data: []byte(filler + "needle")}}
+	if res, err = SearchFS(t.Context(), fsys, "/w", ".", SearchRequest{Kind: SearchGrep, Pattern: "needle"}); err != nil || !slices.Equal(res.Lines, []string{"/w/long.txt"}) {
+		t.Fatalf("a long text file: %v, %v", res.Lines, err)
 	}
 }
 

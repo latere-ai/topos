@@ -92,6 +92,13 @@ func (d denyFS) Open(name string) (fs.File, error) {
 	return d.fsys.Open(name)
 }
 
+func (d denyFS) Stat(name string) (fs.FileInfo, error) {
+	if d.denied(name) {
+		return nil, &fs.PathError{Op: "stat", Path: name, Err: fs.ErrPermission}
+	}
+	return fs.Stat(d.fsys, name)
+}
+
 func (d denyFS) ReadDir(name string) ([]fs.DirEntry, error) {
 	entries, err := fs.ReadDir(d.fsys, name)
 	if err != nil {
