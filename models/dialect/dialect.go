@@ -10,6 +10,7 @@ package dialect
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -39,6 +40,12 @@ const AnthropicVersion = "2023-06-01"
 
 // maxErrorBody bounds how much of an error answer is read.
 const maxErrorBody = 1 << 20
+
+// maxSilence is how long a request waits for the next byte of its answer
+// before it is given up and may be sent again. A server that keeps the
+// connection open and sends nothing holds the turn until then. It is
+// longer than a model thinks without a word on the wire.
+const maxSilence = 10 * time.Minute
 
 // HeaderSessionKey carries a request's cache key, the key the requests
 // that share a cacheable prefix share, to a gateway in front of several
@@ -71,6 +78,9 @@ type Model struct {
 	Client *http.Client
 	// Now is the clock for the first-token time; nil is time.Now.
 	Now func() time.Time
+
+	// silence stands in for maxSilence when a test sets it.
+	silence time.Duration
 
 	once   sync.Once
 	client *http.Client
@@ -165,8 +175,16 @@ func (m *Model) Stream(ctx context.Context, req models.Request) (models.Stream, 
 	}
 	body := enc.body
 	sum := sha256.Sum256(body)
-	hreq, err := http.NewRequestWithContext(ctx, http.MethodPost, strings.TrimRight(conn.BaseURL, "/")+enc.path, bytes.NewReader(body))
+	limit := cmp.Or(m.silence, maxSilence)
+	sctx, cancel := context.WithCancelCause(ctx)
+	quiet := time.AfterFunc(limit, func() { cancel(&silentError{limit}) })
+	end := func() {
+		quiet.Stop()
+		cancel(nil)
+	}
+	hreq, err := http.NewRequestWithContext(sctx, http.MethodPost, strings.TrimRight(conn.BaseURL, "/")+enc.path, bytes.NewReader(body))
 	if err != nil {
+		end()
 		return nil, fmt.Errorf("models: build the request: %w", err)
 	}
 	hreq.Header.Set("Content-Type", "application/json")
@@ -182,16 +200,21 @@ func (m *Model) Stream(ctx context.Context, req models.Request) (models.Stream, 
 	sent := now()
 	resp, err := m.httpClient().Do(hreq)
 	if err != nil {
+		err = silent(sctx, err)
+		end()
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
 		return nil, &models.TransportError{Err: err}
 	}
 	if resp.StatusCode/100 != 2 {
+		defer end()
 		return nil, httpError(resp, now())
 	}
+	quiet.Stop()
 	s := &stream{
 		body:    resp.Body,
+		end:     end,
 		dialect: d,
 		now:     now,
 		sent:    sent,
@@ -205,7 +228,7 @@ func (m *Model) Stream(ctx context.Context, req models.Request) (models.Stream, 
 	if req.Capture {
 		s.result.RequestBytes = body
 	}
-	s.reader = &recordingReader{r: resp.Body, raw: &s.raw}
+	s.reader = &recordingReader{r: resp.Body, raw: &s.raw, ctx: sctx, quiet: quiet, limit: limit}
 	s.dec = enc.be.NewEventDecoder(s.reader)
 	return s, nil
 }
@@ -272,17 +295,41 @@ func retryAfter(h http.Header, now time.Time) time.Duration {
 	return d
 }
 
+// silentError is a request given up because nothing arrived for limit.
+type silentError struct{ limit time.Duration }
+
+func (e *silentError) Error() string { return fmt.Sprintf("nothing arrived for %s", e.limit) }
+
+// silent is why a request of ctx failed: its silence when that ended it,
+// which is no cancel of the caller's and is retried, and err otherwise.
+func silent(ctx context.Context, err error) error {
+	var se *silentError
+	if errors.As(context.Cause(ctx), &se) {
+		return se
+	}
+	return err
+}
+
 // recordingReader keeps every byte read, and the first read error that
 // is not the end of the body, so a failed stream can be told apart as a
-// transport failure or an error the stream itself carried.
+// transport failure or an error the stream itself carried. quiet runs
+// for limit while a read waits, and ends the request.
 type recordingReader struct {
-	r   io.Reader
-	raw *bytes.Buffer
-	err error
+	r     io.Reader
+	raw   *bytes.Buffer
+	err   error
+	ctx   context.Context
+	quiet *time.Timer
+	limit time.Duration
 }
 
 func (r *recordingReader) Read(p []byte) (int, error) {
+	r.quiet.Reset(r.limit)
 	n, err := r.r.Read(p)
+	r.quiet.Stop()
+	if err != nil && !errors.Is(err, io.EOF) {
+		err = silent(r.ctx, err)
+	}
 	r.raw.Write(p[:n])
 	if err != nil && !errors.Is(err, io.EOF) && r.err == nil {
 		r.err = err
@@ -292,6 +339,7 @@ func (r *recordingReader) Read(p []byte) (int, error) {
 
 type stream struct {
 	body    io.ReadCloser
+	end     func()
 	reader  *recordingReader
 	dec     ir.EventDecoder
 	dialect ir.Dialect
@@ -396,7 +444,10 @@ func (s *stream) finish() error {
 
 func (s *stream) Result() models.Result { return s.result }
 
-func (s *stream) Close() error { return s.body.Close() }
+func (s *stream) Close() error {
+	defer s.end()
+	return s.body.Close()
+}
 
 var (
 	_ models.Model   = (*Model)(nil)

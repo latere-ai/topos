@@ -14,6 +14,7 @@ import (
 	"math"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"strconv"
 	"strings"
 	"testing"
@@ -351,6 +352,75 @@ func TestErrorsAreClassifiedForRetry(t *testing.T) {
 			t.Fatalf("canceled: %v", err)
 		}
 	})
+}
+
+// TestASilentRequestIsGivenUpAndRetried: a request whose answer brings
+// nothing for the limit, before its first byte or after some events, fails
+// as one to send again, and one whose events arrive slowly but within the
+// limit runs to its end.
+func TestASilentRequestIsGivenUpAndRetried(t *testing.T) {
+	const limit, pause = 600 * time.Millisecond, 250 * time.Millisecond
+	events := []string{
+		`data: {"id":"c1","model":"m","choices":[{"index":0,"delta":{"role":"assistant","content":"Hel"},"finish_reason":null}]}` + "\n\n",
+		`data: {"id":"c1","model":"m","choices":[{"index":0,"delta":{"content":"lo"},"finish_reason":null}]}` + "\n\n",
+		`data: {"id":"c1","model":"m","choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}` + "\n\n" + "data: [DONE]\n\n",
+	}
+	for _, c := range []struct {
+		name string
+		sent int // the events before the server falls silent
+	}{{"before the first byte", 0}, {"after an event", 1}, {"never", len(events)}} {
+		t.Run(c.name, func(t *testing.T) {
+			done := make(chan struct{})
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if _, err := io.Copy(io.Discard, r.Body); err != nil {
+					t.Error(err)
+				}
+				for _, ev := range events[:c.sent] {
+					w.Header().Set("Content-Type", "text/event-stream")
+					if _, err := io.WriteString(w, ev); err != nil {
+						t.Error(err)
+					}
+					w.(http.Flusher).Flush()
+					time.Sleep(pause)
+				}
+				if c.sent == len(events) {
+					return
+				}
+				select {
+				case <-r.Context().Done():
+				case <-done:
+				}
+			}))
+			defer srv.Close()
+			defer close(done)
+			answered := make(chan error, 1)
+			var res models.Result
+			go func() {
+				s, err := (&Model{silence: limit}).Stream(t.Context(), models.Request{IR: request("m"), Connection: models.Connection{BaseURL: srv.URL, Model: "m", Dialect: ir.DialectOpenAIChat}})
+				if err == nil {
+					res, _, err = drain(t, s)
+					err = errors.Join(err, s.Close())
+				}
+				answered <- err
+			}()
+			var err error
+			select {
+			case err = <-answered:
+			case <-time.After(20 * limit):
+				t.Fatal("the request is never given up")
+			}
+			if c.sent == len(events) {
+				if err != nil || len(res.Message.Blocks) != 1 || res.Message.Blocks[0].Text != "Hello" {
+					t.Fatalf("a slow answer: %+v, %v", res.Message, err)
+				}
+				return
+			}
+			var te *models.TransportError
+			if !errors.As(err, &te) || !models.Retryable(err) || !strings.Contains(err.Error(), "nothing arrived for 600ms") {
+				t.Fatalf("a silent request failed with %v, retryable %v", err, models.Retryable(err))
+			}
+		})
+	}
 }
 
 func TestStreamRefusesWhatItCannotSend(t *testing.T) {
