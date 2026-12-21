@@ -74,10 +74,16 @@ func (c *call) resumeSession() error {
 	if err != nil {
 		return err
 	}
-	if spent := session.Spent(evs); max != nil && spent >= *max {
+	if spent := ownSpent(s, evs); max != nil && spent >= *max {
 		return refuse(CodeConflict, "the budget of %d micro-USD is spent (%d); resume with a higher max_cost_usd_micro or after the cap is raised", *max, spent)
 	}
 	return c.resumed(s, b.Reason, max)
+}
+
+// ownSpent is what the session s of log evs spent itself, which its budget
+// caps: a fork's leaves out what it copied from its parent's log (spec 056).
+func ownSpent(s session.Session, evs []session.Event) int64 {
+	return session.Spent(evs) - s.Budget.CarriedCostUSDMicro
 }
 
 // resumeWaiting resumes a session waiting for its machine with the budget
@@ -89,7 +95,7 @@ func (c *call) resumeWaiting(s session.Session, reason string, limit *int64) err
 	if err != nil {
 		return err
 	}
-	if spent := session.Spent(evs); max != nil && spent >= *max {
+	if spent := ownSpent(s, evs); max != nil && spent >= *max {
 		return refuse(CodeConflict, "the budget of %d micro-USD is spent (%d); resume after the cap is raised", *max, spent)
 	}
 	return c.resumed(s, reason, max)

@@ -19,6 +19,7 @@ committed: the commit log already holds that.
 - **A held wake is sent after a passing failure.** A wake or a trigger's message held while its session waited for a person was dropped when its one send failed, such as when the authorizer did not answer. It now stays held and is sent at the next minute, for the trigger's `maxAge` after the first failure.
 - **A trigger's message is sent once across a restart.** When `toposd` stopped, or its database failed, between sending a wake's or a trigger's message and recording it, the next pass sent the message again, or started a second session. `toposd` now finishes the firing it is at before it stops, and a firing whose message is already in a session's log is recorded and not sent again.
 - **A schedule changed while its trigger fires starts at once.** A trigger applied with a new schedule at the moment the old one fired took the old schedule's next time, up to a day or a week away. It now fires next at the new schedule's own time.
+- **A forked session resumes on its own budget.** A fork that stopped on its budget, or waited for its machine, could not be resumed when its parent's spend and its own together reached the budget. The resume now counts what the fork spent itself, as its turns do.
 
 ## v0.72.1 - 2026-12-11
 

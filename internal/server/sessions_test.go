@@ -1307,3 +1307,43 @@ func TestResumeAfterTheCapIsRaised(t *testing.T) {
 		t.Fatal("a resumed session holds no pending input")
 	}
 }
+
+// TestAForkResumesOnItsOwnSpend: a fork stopped on its budget, or waiting
+// for its machine, resumes while what it spent itself is under the budget,
+// whatever its parent spent before the fork, and not once that reaches it.
+func TestAForkResumesOnItsOwnSpend(t *testing.T) {
+	for _, stop := range []session.StopReason{session.StopBudget, session.StopMachineWaiting} {
+		t.Run(string(stop), func(t *testing.T) {
+			f := newFixture(t)
+			var limit atomic.Int64
+			f.authz.answer = func(req authz.Request) (authz.Decision, error) {
+				d, err := f.authz.next.Authorize(context.Background(), req)
+				if err == nil && d.Allow && req.Action == authorizer.ActionSessionResume {
+					d.Limits = []byte(fmt.Sprintf(`{"budget_usd_micro":%d}`, limit.Load()))
+				}
+				return d, err
+			}
+			f.apply("alice", "reviewer", "Review.")
+			parent := f.create("alice", "reviewer")
+			f.turn(parent.ID, 1, "Done.", 5000)
+			var fork session.Session
+			a := f.do(http.MethodPost, "/v1/sessions/"+parent.ID+"/fork", "alice", `{"message":{"content":[{"type":"text","text":"Go on."}]}}`)
+			if a.status != http.StatusCreated {
+				t.Fatalf("fork: %d %s", a.status, a.body)
+			}
+			a.decode(t, &fork)
+			own := int64(1000)
+			f.appendTo(fork.ID, 2, session.SessionStatus{Status: session.StatusRunning}, session.ModelRequest{CostUSDMicro: &own},
+				session.SessionStatus{Status: session.StatusIdle, StopReason: stop})
+			resume := func() answer { return f.do(http.MethodPost, "/v1/sessions/"+fork.ID+"/resume", "alice", `{}`) }
+			limit.Store(own)
+			if a := resume(); a.code() != CodeConflict {
+				t.Fatalf("a resume at a budget the fork spent: %d %s", a.status, a.body)
+			}
+			limit.Store(own + 1)
+			if a := resume(); a.status != http.StatusOK {
+				t.Fatalf("a resume at a budget over the fork's own spend: %d %s", a.status, a.body)
+			}
+		})
+	}
+}
