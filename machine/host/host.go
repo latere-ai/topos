@@ -368,36 +368,7 @@ func (h *Host) Search(ctx context.Context, q machine.SearchRequest) (machine.Sea
 	if err != nil {
 		return machine.SearchResult{}, err
 	}
-	fsys := denyFS{FS: r.r.FS(), base: r.dir, deny: h.deny}
-	return machine.SearchFS(ctx, fsys, filepath.ToSlash(r.dir), rel, q)
-}
-
-// denyFS hides the deny-list's paths from a search.
-type denyFS struct {
-	fs.FS
-	base string
-	deny machine.DenyList
-}
-
-func (d denyFS) denied(name string) bool {
-	return d.deny.Path(filepath.Join(d.base, filepath.FromSlash(name)))
-}
-
-func (d denyFS) Open(name string) (fs.File, error) {
-	if d.denied(name) {
-		return nil, &fs.PathError{Op: "open", Path: name, Err: fs.ErrPermission}
-	}
-	return d.FS.Open(name)
-}
-
-func (d denyFS) ReadDir(name string) ([]fs.DirEntry, error) {
-	entries, err := fs.ReadDir(d.FS, name)
-	if err != nil {
-		return nil, err
-	}
-	return slices.DeleteFunc(entries, func(e fs.DirEntry) bool {
-		return d.denied(filepath.ToSlash(filepath.Join(name, e.Name())))
-	}), nil
+	return machine.SearchFS(ctx, h.deny.FS(r.r.FS(), r.dir), filepath.ToSlash(r.dir), rel, q)
 }
 
 // dir resolves a command's starting directory: the request's, relative

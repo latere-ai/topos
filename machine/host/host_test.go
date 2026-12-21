@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	osexec "os/exec"
 	"path/filepath"
@@ -563,11 +564,11 @@ func TestEveryFileOperationRefusesOutsideAndDenied(t *testing.T) {
 	if _, err := f.h.Stat(ctx, "fail.txt"); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("a failed write left a file: %v", err)
 	}
-	d := denyFS{FS: os.DirFS(f.work), base: f.work, deny: machine.DenyList{}}
+	d := machine.DenyList{}.FS(os.DirFS(f.work), f.work)
 	if _, err := d.Open(".env"); !errors.Is(err, os.ErrPermission) {
 		t.Fatalf("the search filesystem opened .env: %v", err)
 	}
-	if _, err := d.ReadDir("absent"); err == nil {
+	if _, err := fs.ReadDir(d, "absent"); err == nil {
 		t.Fatal("read a missing directory")
 	}
 }

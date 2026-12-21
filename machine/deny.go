@@ -4,6 +4,7 @@
 package machine
 
 import (
+	"io/fs"
 	"path"
 	"path/filepath"
 	"slices"
@@ -65,6 +66,40 @@ func (d DenyList) Path(p string) bool {
 		}
 	}
 	return false
+}
+
+// FS is fsys, whose names are relative to base, the absolute path it is
+// rooted at, without the paths the list names: a listing leaves them out
+// and opening one is refused.
+func (d DenyList) FS(fsys fs.FS, base string) fs.FS {
+	return denyFS{fsys: fsys, base: base, deny: d}
+}
+
+type denyFS struct {
+	fsys fs.FS
+	base string
+	deny DenyList
+}
+
+func (d denyFS) denied(name string) bool {
+	return d.deny.Path(filepath.Join(d.base, filepath.FromSlash(name)))
+}
+
+func (d denyFS) Open(name string) (fs.File, error) {
+	if d.denied(name) {
+		return nil, &fs.PathError{Op: "open", Path: name, Err: fs.ErrPermission}
+	}
+	return d.fsys.Open(name)
+}
+
+func (d denyFS) ReadDir(name string) ([]fs.DirEntry, error) {
+	entries, err := fs.ReadDir(d.fsys, name)
+	if err != nil {
+		return nil, err
+	}
+	return slices.DeleteFunc(entries, func(e fs.DirEntry) bool {
+		return d.denied(path.Join(name, e.Name()))
+	}), nil
 }
 
 // fold maps s to one case, so two spellings a case-insensitive

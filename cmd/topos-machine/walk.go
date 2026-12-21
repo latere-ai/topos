@@ -29,7 +29,7 @@ func walk(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io
 	if err != nil {
 		return answer(stdout, response{Error: failure(err)})
 	}
-	res, err := machine.WalkFS(ctx, denyFS{FS: r.FS(), base: args[0]}, q)
+	res, err := machine.WalkFS(ctx, deny.FS(r.FS(), args[0]), q)
 	if cerr := r.Close(); err == nil && cerr != nil {
 		err = cerr
 	}

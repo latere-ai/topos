@@ -9,10 +9,8 @@ import (
 	"encoding/json/v2"
 	"fmt"
 	"io"
-	"io/fs"
 	"os"
 	"path"
-	"slices"
 	"strings"
 
 	"latere.ai/x/topos/machine"
@@ -38,8 +36,7 @@ func search(ctx context.Context, args []string, stdin io.Reader, stdout, stderr 
 	if err != nil {
 		return answer(stdout, response{Error: failure(err)})
 	}
-	fsys := denyFS{FS: r.FS(), base: args[0]}
-	res, err := machine.SearchFS(ctx, fsys, args[0], rel, q)
+	res, err := machine.SearchFS(ctx, deny.FS(r.FS(), args[0]), args[0], rel, q)
 	if cerr := r.Close(); err == nil && cerr != nil {
 		err = cerr
 	}
@@ -88,30 +85,4 @@ func within(root, p string) (string, bool) {
 		return rest, true
 	}
 	return "", false
-}
-
-// denyFS hides the deny-list's paths from a search, as the host machine's
-// does.
-type denyFS struct {
-	fs.FS
-	base string
-}
-
-func (d denyFS) denied(name string) bool { return deny.Path(path.Join(d.base, name)) }
-
-func (d denyFS) Open(name string) (fs.File, error) {
-	if d.denied(name) {
-		return nil, &fs.PathError{Op: "open", Path: name, Err: fs.ErrPermission}
-	}
-	return d.FS.Open(name)
-}
-
-func (d denyFS) ReadDir(name string) ([]fs.DirEntry, error) {
-	entries, err := fs.ReadDir(d.FS, name)
-	if err != nil {
-		return nil, err
-	}
-	return slices.DeleteFunc(entries, func(e fs.DirEntry) bool {
-		return d.denied(path.Join(name, e.Name()))
-	}), nil
 }
