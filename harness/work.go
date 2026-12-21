@@ -290,7 +290,9 @@ func (t *turn) saveWork(ctx context.Context) (session.Event, bool, error) {
 	called := false
 	for _, e := range evs {
 		last = max(last, e.Seq)
-		called = called || (e.Type == session.TypeAgentToolUse && e.Seq > prior.Covers)
+		// A call the last turn end left waiting is before that save, and
+		// its result, once a person allowed it, after.
+		called = called || ((e.Type == session.TypeAgentToolUse || e.Type == session.TypeToolResult) && e.Seq > prior.Covers)
 	}
 	if !called && !prior.Pending {
 		return session.Event{}, false, nil

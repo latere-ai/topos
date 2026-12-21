@@ -240,6 +240,47 @@ func TestATurnEndKeepsTheWorkingDirectory(t *testing.T) {
 // writes at most its files and its bytes, in walk order, the rest
 // deferred and written by the next; a mode that changed alone is recorded
 // with no write; and an unchanged directory appends nothing (spec 073).
+// TestTheCopyHoldsWhatAnApprovedCallMade: a turn that stops to ask about a
+// call saves the directory as the call left it, and the turn that runs
+// the call saves again, though the model calls nothing more.
+func TestTheCopyHoldsWhatAnApprovedCallMade(t *testing.T) {
+	m := walking(t, map[string][]byte{"a.txt": []byte("a")})
+	bash := &fakeTool{name: tools.NameBash, props: tools.Properties{Effect: tools.EffectWrite}}
+	bash.run = func(tools.Call) (tools.Result, error) {
+		m.put(t, "made.txt", "x", 0o644)
+		return tools.Text(tools.OutcomeOK, "done"), nil
+	}
+	e := setup(t, func(c *Config) {
+		c.Machine, c.Files, c.Tools = m, newMemFiles(), tools.NewRegistry()
+		c.MediaType = func(string, []byte) string { return "text/plain" }
+		if err := c.Tools.AddBuiltin(bash); err != nil {
+			t.Fatal(err)
+		}
+	})
+	ctx := t.Context()
+	e.stub.Script(model, reply(ir.StopToolUse, call("toolu_w", tools.NameBash, `{"command":"make"}`)), reply(ir.StopEndTurn, text("Made it.")))
+	e.send(ctx, "Build.")
+	if out := e.turn(ctx); out.StopReason != session.StopToolConfirmation {
+		t.Fatalf("the call was not held: %+v", out)
+	}
+	conf, err := session.NewEvent(session.TypeUserToolConfirmation, session.UserToolConfirmation{Sender: e.s.Initiator, ToolUseID: "toolu_w", Decision: session.DecisionAllow}, t0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.appendEvents(ctx, conf)
+	e.running(ctx)
+	if out := e.turn(ctx); out.StopReason != session.StopEndTurn {
+		t.Fatalf("outcome %+v", out)
+	}
+	evs, err := e.store.Events(ctx, e.s.ID, 1, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := session.CopyOf(evs).Files["made.txt"]; !ok {
+		t.Fatalf("the copy holds %v", session.CopyOf(evs).Files)
+	}
+}
+
 func TestTheCopyHoldsToItsBounds(t *testing.T) {
 	ctx := t.Context()
 	m := walking(t, nil)
