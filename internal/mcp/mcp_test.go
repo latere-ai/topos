@@ -5,6 +5,7 @@ package mcp
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
@@ -313,11 +314,15 @@ func TestACallReturnsWithItsAnswer(t *testing.T) {
 }
 
 // TestWhatAResultHolds: text, a link, an embedded resource, an image and
-// an unknown kind of content reach the model; isError fails the call; a
-// result of structured content alone is its JSON; an empty one says so;
-// and one that asks for input fails the call.
+// an unknown kind of content reach the model; an image no request may
+// carry is named in the text, and one of another format than the server
+// says is of the format its bytes show; isError fails the call; a result
+// of structured content alone is its JSON; an empty one says so; and one
+// that asks for input fails the call.
 func TestWhatAResultHolds(t *testing.T) {
 	ctx := t.Context()
+	const pngHead = "\x89PNG\r\n\x1a\n"
+	pngData := base64.StdEncoding.EncodeToString([]byte(pngHead + "image"))
 	answers := map[string]any{
 		"mixed": map[string]any{"content": []any{
 			map[string]any{"type": "text", "text": "Summary"},
@@ -325,7 +330,13 @@ func TestWhatAResultHolds(t *testing.T) {
 			map[string]any{"type": "resource", "resource": map[string]any{"uri": "file:///a", "text": "embedded"}},
 			map[string]any{"type": "resource", "resource": map[string]any{"uri": "file:///b", "blob": "aGk="}},
 			map[string]any{"type": "audio", "data": "aGk=", "mimeType": "audio/wav"},
-			map[string]any{"type": "image", "data": "aGk=", "mimeType": "image/png"},
+			map[string]any{"type": "image", "data": pngData, "mimeType": "image/png"},
+		}},
+		"pictures": map[string]any{"content": []any{
+			map[string]any{"type": "image", "data": base64.StdEncoding.EncodeToString([]byte("<svg></svg><!-- -->")), "mimeType": "image/svg+xml"},
+			map[string]any{"type": "image", "data": base64.StdEncoding.EncodeToString(append([]byte(pngHead), make([]byte, tools.ReadMaxImage)...)), "mimeType": "image/png"},
+			map[string]any{"type": "image", "data": pngData, "mimeType": "image/jpeg"},
+			map[string]any{"type": "image", "data": "data:image/png;base64," + pngData, "mimeType": "image/png"},
 		}},
 		"failed":     map[string]any{"content": []any{map[string]any{"type": "text", "text": "no such project"}}, "isError": true},
 		"structured": map[string]any{"content": []any{}, "structuredContent": map[string]any{"count": 2}},
@@ -352,6 +363,10 @@ func TestWhatAResultHolds(t *testing.T) {
 	if r := run("mixed"); r.Outcome != tools.OutcomeOK || len(r.Content) != 2 || r.Content[0].Text != "Summary\nIssue 2 https://tracker.example.com/2\nembedded\nfile:///b\n[audio]" ||
 		r.Content[1].Type != ir.BlockImage || r.Content[1].Image.MediaType != "image/png" {
 		t.Fatalf("mixed: %+v", r)
+	}
+	if r := run("pictures"); len(r.Content) != 2 || r.Content[0].Text != "[image not shown: image/svg+xml, 19 bytes]\n[image not shown: image/png, 5242888 bytes]\n[image not shown: image/png, 3 bytes]" ||
+		r.Content[1].Image == nil || r.Content[1].Image.MediaType != "image/png" || r.Content[1].Image.Data != pngData {
+		t.Fatalf("pictures: %d blocks, the first %.400q", len(r.Content), r.Content[0].Text)
 	}
 	if r := run("failed"); r.Outcome != tools.OutcomeError || r.Content[0].Text != "no such project" {
 		t.Fatalf("failed: %+v", r)

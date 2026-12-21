@@ -310,6 +310,32 @@ func withoutImages(msgs []lux.Message) []lux.Message {
 	return out
 }
 
+// withShownImages are the messages with every image of a tool's result as
+// a request may carry it (tools.ShownImage), so a result in the log whose
+// image no provider takes does not fail each request after it.
+func withShownImages(msgs []lux.Message) []lux.Message {
+	out := make([]lux.Message, len(msgs))
+	for i, m := range msgs {
+		out[i] = m
+		copied := false
+		for j, b := range m.Blocks {
+			if b.ToolResult == nil || !slices.ContainsFunc(b.ToolResult.Blocks, func(in lux.Block) bool { return in.Type == ir.BlockImage }) {
+				continue
+			}
+			if !copied {
+				out[i].Blocks, copied = slices.Clone(m.Blocks), true
+			}
+			res := *b.ToolResult
+			res.Blocks = make([]lux.Block, len(b.ToolResult.Blocks))
+			for k, in := range b.ToolResult.Blocks {
+				res.Blocks[k] = tools.ShownImage(in)
+			}
+			out[i].Blocks[j].ToolResult = &res
+		}
+	}
+	return out
+}
+
 // luxTools are the registry's definitions on the Lux wire.
 func luxTools(defs []tools.Definition) []lux.Tool {
 	out := make([]lux.Tool, len(defs))

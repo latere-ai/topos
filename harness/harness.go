@@ -1309,7 +1309,7 @@ func (t *turn) request(ctx context.Context, tr session.Transcript) (ir.Request, 
 	if err != nil {
 		return ir.Request{}, "", err
 	}
-	messages := tr.Messages
+	messages := withShownImages(tr.Messages)
 	if !t.h.c.Entry.Supports.Images {
 		messages = withoutImages(messages)
 	}

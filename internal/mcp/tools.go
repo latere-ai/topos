@@ -193,7 +193,8 @@ func (t *tool) Run(ctx context.Context, c tools.Call) (tools.Result, error) {
 
 // result is a tools/call's result as the model reads it: its text, and the
 // text of what is not text or an image, capped and spilled as every
-// tool's is, then its images.
+// tool's is, then its images. An image no request may carry is named in
+// the text instead.
 func (t *tool) result(ctx context.Context, c tools.Call, res Result) (tools.Result, error) {
 	var texts []string
 	var images []lux.Block
@@ -202,7 +203,12 @@ func (t *tool) result(ctx context.Context, c tools.Call, res Result) (tools.Resu
 		case "text":
 			texts = append(texts, item.Text)
 		case "image":
-			images = append(images, lux.Block{Type: ir.BlockImage, Image: &lux.Image{MediaType: item.MimeType, Data: item.Data}})
+			b := tools.ShownImage(lux.Block{Type: ir.BlockImage, Image: &lux.Image{MediaType: item.MimeType, Data: item.Data}})
+			if b.Type == ir.BlockText {
+				texts = append(texts, b.Text)
+			} else {
+				images = append(images, b)
+			}
 		case "resource_link":
 			texts = append(texts, strings.TrimSpace(item.Name+" "+item.URI))
 		case "resource":

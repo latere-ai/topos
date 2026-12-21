@@ -70,7 +70,7 @@ whose tool list changes mid-session applies from the next turn.
 | `Parallel` | yes, unless the server marks the tool otherwise |
 | `Effect` | `external` |
 | `Repeatable` | never ([[008-tools]]) |
-| output | text and image content, capped and spilled as [[008-tools]] |
+| output | text and image content, capped and spilled as [[008-tools]]; an image that is not PNG, JPEG, GIF or WebP, or is over the 5 MiB `read` returns, is named in the text instead |
 
 A tool call is validated, scored and given a verdict like any other,
 and appears in patterns by its full name

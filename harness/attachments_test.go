@@ -8,6 +8,7 @@ import (
 	"context"
 	"encoding/base64"
 	"errors"
+	"fmt"
 	"io"
 	"io/fs"
 	"os"
@@ -19,6 +20,7 @@ import (
 	"latere.ai/x/pkg/llmdialect/ir"
 	"latere.ai/x/pkg/llmdialect/lux"
 
+	"latere.ai/x/topos/harness/tools"
 	"latere.ai/x/topos/machine"
 	"latere.ai/x/topos/machine/host"
 	"latere.ai/x/topos/prompts"
@@ -68,6 +70,40 @@ func TestAnImageReachesOnlyAModelThatTakesImages(t *testing.T) {
 		if sawImage != images || sawNote == images {
 			t.Fatalf("images %v: the request carried an image %v and the note %v: %+v", images, sawImage, sawNote, blocks)
 		}
+	}
+}
+
+// TestAStoredImageNoProviderTakesIsNamed: a tool's result in the log that
+// holds an image no provider takes does not fail the requests after it:
+// the request names the image, and carries the result's other image.
+func TestAStoredImageNoProviderTakesIsNamed(t *testing.T) {
+	e := setup(t, nil)
+	ctx := t.Context()
+	good := lux.Block{Type: ir.BlockImage, Image: &lux.Image{MediaType: "image/png", Data: base64.StdEncoding.EncodeToString(png)}}
+	e.echo.run = func(tools.Call) (tools.Result, error) {
+		svg := lux.Block{Type: ir.BlockImage, Image: &lux.Image{MediaType: "image/svg+xml", Data: base64.StdEncoding.EncodeToString([]byte("<svg></svg><!-- -->"))}}
+		return tools.Result{Outcome: tools.OutcomeOK, Content: []lux.Block{svg, good}}, nil
+	}
+	after := reply(ir.StopEndTurn, text("A picture."))
+	after.Expect = func(r *ir.Request) error {
+		for _, m := range r.Messages {
+			for _, b := range m.Blocks {
+				if b.ToolResult == nil {
+					continue
+				}
+				got := b.ToolResult.Blocks
+				if len(got) != 2 || got[0].Type != ir.BlockText || got[0].Text != "[image not shown: image/svg+xml, 19 bytes]" || got[1].Image == nil || got[1].Image.Data != good.Image.Data {
+					return fmt.Errorf("the result the request carries: %+v", got)
+				}
+				return nil
+			}
+		}
+		return errors.New("the request carries no result")
+	}
+	e.stub.Script(model, reply(ir.StopToolUse, call("toolu_1", "echo", `{"text":"x"}`)), after)
+	e.send(ctx, "Draw it.")
+	if out := e.turn(ctx); out.StopReason != session.StopEndTurn {
+		t.Fatalf("outcome %+v", out)
 	}
 }
 
