@@ -340,6 +340,11 @@ var eventStreams = map[string]string{
 	"streamEvents": "Frames of `id: <seq>`, `event: <type>` and `data: <the event's JSON>`, a `: keepalive` comment line between them, and with deltas=1 frames of `event: delta` and `data: <a Delta>` with no id.",
 }
 
+// streamOver is what a 204 of an event stream's route says.
+var streamOver = map[string]string{
+	"streamEvents": "The session ended and the client has its last event: there is nothing to stream, and no reason to connect again.",
+}
+
 // The media types of the bodies the document describes.
 const (
 	mediaJSON   = "application/json"
@@ -605,6 +610,7 @@ var opDescriptions = map[string]string{
 		"A suspended trigger answers conflict. The firing's trigger.runs, session.create and session.send are asked as the trigger's owner.", trigger.MaxEventID),
 	"streamEvents": fmt.Sprintf("Server-Sent Events: every event of the log from from_seq, or after the sequence a Last-Event-ID header names, then each new one as it is appended, from any replica, "+
 		"each a frame of id: <seq>, event: <type> and data: <the event's JSON>. A comment line is sent every %d seconds, and the stream closes after the event that ends the session. "+
+		"A stream asked for after the last event of a session that ended is answered 204 with no body, which stops a browser's EventSource from connecting again. "+
 		"With deltas=1 the stream also carries the session's live output while a response arrives, best effort: frames of event: delta whose data is a Delta, with no id, "+
 		"so a reconnect with the browser's last event id resumes the log where it was. A delta is never appended and never replayed. A subject holds at most %d streams open at once on one replica; the next is rate_limited.",
 		int(DefaultHeartbeat.Seconds()), StreamsPerSubject) + " " + KeptRule + " " + MachineRule + " " + WorkRule + " " + DeviceWaitRule + " " + ContextRule + " " + WatchedRule + " " + CostRule,
@@ -737,6 +743,9 @@ func operation(rt route, shown example, sc *schemas) (yaml.MapSlice, error) {
 			return nil, err
 		}
 		responses = append(responses, yaml.MapItem{Key: strconv.Itoa(http.StatusCreated), Value: yaml.MapSlice{{Key: "description", Value: answerCreated}, {Key: "content", Value: content}}})
+	}
+	if none := streamOver[rt.op]; none != "" {
+		responses = append(responses, yaml.MapItem{Key: strconv.Itoa(http.StatusNoContent), Value: yaml.MapSlice{{Key: "description", Value: none}}})
 	}
 	responses = append(responses, yaml.MapItem{Key: "default", Value: yaml.MapSlice{{Key: "$ref", Value: "#/components/responses/Error"}}})
 	return append(op, yaml.MapItem{Key: "responses", Value: responses}), nil

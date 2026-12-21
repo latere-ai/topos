@@ -433,6 +433,14 @@ func (c *call) stream() error {
 	if err != nil {
 		return err
 	}
+	// Nothing follows the last event of a session that ended, so a client
+	// that has it is told there is no more: 204 stops an EventSource, which
+	// would open a stream that closed again and again.
+	ended := s.Status == session.StatusEnded
+	if ended && from > s.LastSeq {
+		c.w.WriteHeader(http.StatusNoContent)
+		return nil
+	}
 	release, ok := c.s.streams.take(c.caller.Subject)
 	if !ok {
 		return refuse(CodeRateLimited, "at most %d streams are open at once per subject; close one before opening another", c.s.o.MaxStreams)
@@ -484,7 +492,7 @@ func (c *call) stream() error {
 				return nil
 			}
 			flusher.Flush()
-			if ends(ev) {
+			if ends(ev) || ended && ev.Seq >= s.LastSeq {
 				return nil
 			}
 		case d, open := <-deltas:

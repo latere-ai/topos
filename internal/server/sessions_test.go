@@ -1033,6 +1033,53 @@ func (f *fixture) openStream(id, token string) (*http.Response, context.CancelFu
 	return resp, hangUp
 }
 
+// TestAStreamOfAnEndedSessionEnds: a stream of a session that ended closes
+// after the last event it has to send, an event after the end included,
+// and one asked for past that event is answered 204, holding no slot.
+func TestAStreamOfAnEndedSessionEnds(t *testing.T) {
+	f := newFixture(t, func(o *Options) { o.MaxStreams = 1 })
+	f.apply("alice", "reviewer", "Review.")
+	s := f.create("alice", "reviewer")
+	end := f.appendTo(s.ID, 1, session.SessionStatus{Status: session.StatusRunning}, session.SessionStatus{Status: session.StatusEnded, StopReason: session.StopCompleted})
+	last := f.appendTo(s.ID, 1, session.MessagesRead{})
+	for _, c := range []struct {
+		after  uint64
+		status int
+		ids    []string
+	}{
+		{end - 1, http.StatusOK, []string{fmt.Sprint(end)}},
+		{end, http.StatusOK, []string{fmt.Sprint(last)}},
+		{last, http.StatusNoContent, nil},
+		{last + 5, http.StatusNoContent, nil},
+	} {
+		ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+		defer cancel()
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, f.srv.URL+"/v1/sessions/"+s.ID+"/stream", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Authorization", "Bearer alice")
+		req.Header.Set("Last-Event-ID", fmt.Sprint(c.after))
+		resp, err := f.srv.Client().Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		body, err := io.ReadAll(resp.Body)
+		if cerr := resp.Body.Close(); err != nil || cerr != nil {
+			t.Fatalf("the stream after %d of %d did not close: %v, %v", c.after, last, err, cerr)
+		}
+		var ids []string
+		for line := range strings.Lines(string(body)) {
+			if id, ok := strings.CutPrefix(line, "id: "); ok {
+				ids = append(ids, strings.TrimSpace(id))
+			}
+		}
+		if resp.StatusCode != c.status || !slices.Equal(ids, c.ids) {
+			t.Fatalf("the stream after %d of %d: %d with events %v, want %d with %v", c.after, last, resp.StatusCode, ids, c.status, c.ids)
+		}
+	}
+}
+
 // TestStreamsPerSubjectAreCapped: a subject holds at most
 // StreamsPerSubject streams open at once, the one past it is refused
 // rate_limited while another subject still opens one, and a stream that

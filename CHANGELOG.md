@@ -25,6 +25,7 @@ committed: the commit log already holds that.
 - **Releasing the hold on your triggers fires nothing you missed.** A schedule could fire for a time that passed while it was held, when the release met the minute loop or failed midway. The hold now ends once every schedule starts from the release, and a release that fails leaves the triggers held.
 - **A refused wake keeps the one it would have replaced.** When an agent set a new wake while an earlier one was held for the person, and the new one was refused, the held wake was lost too. It now stays and is sent.
 - **A session deleted at the end of its retention leaves no files on the host.** With `TOPOS_HOST_SESSIONS=on`, its working directories stayed behind, where a person's delete removes them. The reaper now removes them too.
+- **A stream of an ended session closes when nothing is left to send.** A client that reconnected after the event that ended the session got keepalives forever, and used up one of its 16 streams. Asked for after the last event, the stream now answers `204 No Content`, which also stops a browser's `EventSource` from connecting again.
 
 ## v0.72.1 - 2026-12-11
 

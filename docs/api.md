@@ -145,7 +145,9 @@ last sequence you received; browsers' `EventSource` does it itself. With
 `deltas=1` the stream also carries the live output of a response as
 `delta` frames that have no id, are never replayed and are best effort, so
 build the final text from the events. The stream closes after the event
-that ends the session.
+that ends the session. A stream asked for after that session's last event
+answers `204 No Content`: there is nothing more, so stop there. Browsers'
+`EventSource` does.
 
 To read without streaming, `GET /v1/sessions/{id}/events?from_seq=N`
 returns a page and a `next_cursor`, and a `Link` header names the next page.
