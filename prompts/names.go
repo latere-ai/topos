@@ -208,6 +208,8 @@ const (
 	PublishFailed Name = "results/publish/failed-v1"
 	// PublishReleased takes Tag, URL and Visibility.
 	PublishReleased Name = "results/publish/released-v2"
+	// PublishOvertaken takes Tag and URL.
+	PublishOvertaken Name = "results/publish/overtaken-v1"
 	// PublishPending takes Tag and Wait.
 	PublishPending Name = "results/publish/pending-v1"
 	// PublishRefused takes Tag and Reason.

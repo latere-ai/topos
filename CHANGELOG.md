@@ -27,6 +27,7 @@ committed: the commit log already holds that.
 - **A session deleted at the end of its retention leaves no files on the host.** With `TOPOS_HOST_SESSIONS=on`, its working directories stayed behind, where a person's delete removes them. The reaper now removes them too.
 - **A stream of an ended session closes when nothing is left to send.** A client that reconnected after the event that ended the session got keepalives forever, and used up one of its 16 streams. Asked for after the last event, the stream now answers `204 No Content`, which also stops a browser's `EventSource` from connecting again.
 - **A publish waits through a restart of the app host.** One read that failed while a build or a release was waited for told the person that the publish had failed, though the app went live a minute later. The wait now goes on, and gives up after ten failed reads in a row.
+- **A release that a newer one overtook is not reported as live.** When two sessions release the same app at nearly the same time, the one whose version never went live now says so.
 
 ## v0.72.1 - 2026-12-11
 

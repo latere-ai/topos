@@ -168,7 +168,10 @@ app's releases, pushed on the commit from the session's git directory,
 which fetches the session's branch first when it no longer holds the
 commit. The runner then reads the release every `PollEvery`, a `404`
 meaning the host has not seen the tag yet, until it is `released`,
-`refused` or `failed`, for at most `Wait`. Whether the session's agent
+`refused` or `failed`, for at most `Wait`. A release the host marks
+`superseded` was released, and its text says so, but for the reason
+`overtaken`: a newer one went live first, so the text says that this one
+is not live. Whether the session's agent
 may release is the host's question to the installation's authorizer,
 asked for the tag's pusher.
 

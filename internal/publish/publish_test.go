@@ -214,7 +214,8 @@ const sha1, sha2 = "1111111aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "2222222bbbbbbbbb
 // deploy, or with one still building, answers building; a folder with
 // nothing changed since a failed build is committed again; and a
 // release answers refused with its reason, failed with its deploy's
-// error, or pending when the host has not done it in time.
+// error, pending when the host has not done it in time, or that a newer
+// one is live when that one overtook it.
 func TestOutcomes(t *testing.T) {
 	ctx := t.Context()
 	site := map[string]bool{"/work/site": true}
@@ -297,6 +298,12 @@ func TestOutcomes(t *testing.T) {
 			return http.StatusOK, map[string]any{"release": map[string]any{"tag": "v3", "commit_sha": sha1, "status": "failed"}, "deploy": map[string]any{"id": "d9", "error": map[string]string{"code": "build_internal", "message": "The platform failed."}}}
 		}, session.PublishFailed, "The release v3 failed: build_internal: The platform failed."},
 		"pending": {refused(http.StatusNotFound, "release_not_found"), session.PublishPending, "not done after"},
+		"displaced": {func(int) (int, any) {
+			return http.StatusOK, map[string]any{"release": map[string]any{"tag": "v3", "commit_sha": sha1, "status": "superseded", "reason": "displaced"}}
+		}, session.PublishReleased, "Released v3: https://a-poem.apps.example"},
+		"overtaken": {func(int) (int, any) {
+			return http.StatusOK, map[string]any{"release": map[string]any{"tag": "v3", "commit_sha": sha1, "status": "superseded", "reason": "overtaken"}}
+		}, session.PublishReleased, "v3 is not live: a newer release of the app went live before it"},
 	} {
 		h := newHost(t, map[string]func(int) (int, any){
 			"GET /apps/a-poem": app("a-poem"),
@@ -314,7 +321,7 @@ func TestOutcomes(t *testing.T) {
 		if len(m.scripts) != 1 || !strings.Contains(m.scripts[0], "refs/tags/\"'v3'") {
 			t.Errorf("%s: the tag script %q", name, m.scripts)
 		}
-		if res.IsError() != (c.status != session.PublishPending) {
+		if res.IsError() != (c.status != session.PublishPending && c.status != session.PublishReleased) {
 			t.Errorf("%s: outcome %s", name, res.Outcome)
 		}
 	}

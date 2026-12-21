@@ -201,6 +201,7 @@ var released = map[string]string{
 	"tools/publish-v3.md":                        "d5576d6d384224667f6a26809ef262fe40107db24b0a01f713479035dbfc7d9d",
 	"tools/publish-v4.md":                        "c0277c0de1038d8415164eda1f495b4296be213979072f38c1068bd3c25b912f",
 	"results/publish/ready-v2.md":                "c8ca7e787dc9be765bf018c78606fec630beef2f4ddf0ac5e0152aeb4bac15ec",
+	"results/publish/overtaken-v1.md":            "ddbb774901459f5595c0093c292ab7df0dd1a04b2e8452bd9966167b565c99db",
 	"results/publish/released-v2.md":             "a2ffad375e768d7e7f17c42de44467fa8fe6b196b159cc1d09dbabd63a63ba3d",
 	"results/publish/app-required-v2.md":         "efe1dc803908cbeb7794dfdaf6db0f32319a201a251090ec7aeadac83db8f245",
 	"results/publish/behind-live-v2.md":          "60a50d54c1bcb165eba87439f531c5fcd4fa30b3e94c0ae27d85078f0ece8db7",

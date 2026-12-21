@@ -1138,6 +1138,10 @@ func (t *Tool) releaseCommit(ctx context.Context, c tools.Call, g target, in inp
 	case !done:
 		meta.Status = session.PublishPending
 		return text(tools.OutcomeOK, prompts.Render(prompts.PublishPending, prompts.Data{"Tag": tag, "Wait": t.o.Wait.String()}), meta), nil
+	case r.Release.Status == "superseded" && deref(r.Release.Reason) == "overtaken":
+		// The host released it after a newer one, so it never served.
+		meta.Status = session.PublishReleased
+		return text(tools.OutcomeOK, prompts.Render(prompts.PublishOvertaken, prompts.Data{"Tag": tag, "URL": a.URL}), meta), nil
 	case r.Release.Status == session.PublishReleased || r.Release.Status == "superseded":
 		meta.Status = session.PublishReleased
 		return text(tools.OutcomeOK, prompts.Render(prompts.PublishReleased, prompts.Data{"Tag": tag, "URL": a.URL, "Visibility": in.visibility(a)}), meta), nil
