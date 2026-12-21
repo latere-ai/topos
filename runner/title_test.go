@@ -872,7 +872,7 @@ func (r *racingStore) Append(ctx context.Context, id string, after uint64, evs [
 // TestATitlesAppendIsDecidedOverWhatItRaced: a title's batch refused for
 // an event appended between its read and its append is decided again
 // over that event, so a person's rename in the moment before still wins,
-// and a log that keeps refusing it is given up after titleAppends tries.
+// and a log that keeps refusing it is given up after appendTries tries.
 func TestATitlesAppendIsDecidedOverWhatItRaced(t *testing.T) {
 	f := setup(t)
 	ctx := t.Context()
@@ -900,7 +900,7 @@ func TestATitlesAppendIsDecidedOverWhatItRaced(t *testing.T) {
 	if got, _ := f.store.Get(ctx, f.s.ID); got.Title != "Mine" || f.count(ctx, session.TypeModelRequest) != 1 || f.count(ctx, session.TypeTitleChanged) != 1 {
 		t.Fatalf("the title is %q after %d requests and %d changes", got.Title, f.count(ctx, session.TypeModelRequest), f.count(ctx, session.TypeTitleChanged))
 	}
-	stuck := &racingStore{Store: f.store, f: f, raced: true, refuses: titleAppends}
+	stuck := &racingStore{Store: f.store, f: f, raced: true, refuses: appendTries}
 	if err := NewLog(stuck, f.s.ID, 0).appendTitle(ctx, batch(), s.LastSeq); !errors.Is(err, session.ErrSequenceConflict) {
 		t.Fatalf("a log that keeps moving: %v", err)
 	}

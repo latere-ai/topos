@@ -105,42 +105,65 @@ func ends(e session.Event) bool {
 	return e.Type == session.TypeSessionStatus && !e.Redacted() && e.Decode(&st) == nil && session.StatusTable.Terminal(st.Status)
 }
 
+// appendTries bounds how often a batch is read against the log again
+// after another writer appended in the moment before it.
+const appendTries = 8
+
 // append is Append's work under l.mu. A refuse that answers an error for
-// what others appended since the log last read appends nothing.
+// what others appended since the log last read appends nothing. A batch
+// the store refuses for events appended between the read and the append,
+// as a person's message to a running turn is, is appended after them,
+// read and refused again over them, appendTries times at most.
 func (l *Log) append(ctx context.Context, batch []session.Event, refuse func([]session.Event) error) ([]session.Event, error) {
-	select {
-	case <-l.lost:
-		return nil, ErrLeaseLost
-	default:
-	}
-	foreign, err := l.st.Events(ctx, l.id, l.last+1, 0)
-	if err != nil {
-		return nil, err
-	}
-	if refuse != nil {
-		if err := refuse(foreign); err != nil {
+	var err error
+	for range appendTries {
+		select {
+		case <-l.lost:
+			return nil, ErrLeaseLost
+		default:
+		}
+		var foreign []session.Event
+		if foreign, err = l.st.Events(ctx, l.id, l.last+1, 0); err != nil {
 			return nil, err
 		}
-	}
-	if n := len(foreign); n > 0 {
-		l.last = foreign[n-1].Seq
-	}
-	session.Stamp(l.id, l.last, batch)
-	appendTo := l.st.Append
-	if l.fence != nil {
-		appendTo = func(ctx context.Context, _ string, after uint64, evs []session.Event) (uint64, error) {
-			return l.fence.Append(ctx, after, evs)
+		if refuse != nil {
+			if err := refuse(foreign); err != nil {
+				return nil, err
+			}
 		}
+		after := l.last
+		if n := len(foreign); n > 0 {
+			after = foreign[n-1].Seq
+		}
+		var last uint64
+		last, err = l.put(ctx, after, batch)
+		if errors.Is(err, session.ErrSequenceConflict) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		l.last = last
+		return foreign, nil
 	}
-	last, err := appendTo(ctx, l.id, l.last, batch)
+	return nil, err
+}
+
+// put stamps the batch after the sequence after and appends it there,
+// through the lease's own append when its store offers one.
+func (l *Log) put(ctx context.Context, after uint64, batch []session.Event) (uint64, error) {
+	session.Stamp(l.id, after, batch)
+	var last uint64
+	var err error
+	if l.fence != nil {
+		last, err = l.fence.Append(ctx, after, batch)
+	} else {
+		last, err = l.st.Append(ctx, l.id, after, batch)
+	}
 	if errors.Is(err, session.ErrLeaseLost) {
-		return nil, fmt.Errorf("%w: %w", ErrLeaseLost, err)
+		return 0, fmt.Errorf("%w: %w", ErrLeaseLost, err)
 	}
-	if err != nil {
-		return nil, err
-	}
-	l.last = last
-	return foreign, nil
+	return last, err
 }
 
 // PutBlob stores a blob of the session.
@@ -164,10 +187,6 @@ var (
 	errTitleEnded = errors.New("runner: the session ended while its title was asked; nothing was appended")
 )
 
-// titleAppends bounds how often a title's batch is read against the log
-// again after another writer appended in the moment before it.
-const titleAppends = 8
-
 // appendTitle appends a title's batch as Append does, deciding what to
 // append from the events others appended since the log last read, which
 // are read in the same step as the store takes the batch after them: when
@@ -176,13 +195,13 @@ const titleAppends = 8
 // title read, is a person's session.title_changed, the batch's
 // session.title_changed is left out, the rest appended, and the answer is
 // errTitleRenamed. A batch the store refuses for events appended between
-// the read and the append is decided again over them, titleAppends times
+// the read and the append is decided again over them, appendTries times
 // at most.
 func (l *Log) appendTitle(ctx context.Context, batch []session.Event, after uint64) error {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	var err error
-	for range titleAppends {
+	for range appendTries {
 		select {
 		case <-l.lost:
 			return ErrLeaseLost
@@ -216,22 +235,13 @@ func (l *Log) appendTitle(ctx context.Context, batch []session.Event, after uint
 		if len(kept) == 0 {
 			return errTitleRenamed
 		}
-		session.Stamp(l.id, l.last, kept)
-		appendTo := l.st.Append
-		if l.fence != nil {
-			appendTo = func(ctx context.Context, _ string, after uint64, evs []session.Event) (uint64, error) {
-				return l.fence.Append(ctx, after, evs)
-			}
-		}
-		last, aerr := appendTo(ctx, l.id, l.last, kept)
-		switch {
-		case errors.Is(aerr, session.ErrSequenceConflict):
-			err = aerr
+		var last uint64
+		last, err = l.put(ctx, l.last, kept)
+		if errors.Is(err, session.ErrSequenceConflict) {
 			continue
-		case errors.Is(aerr, session.ErrLeaseLost):
-			return fmt.Errorf("%w: %w", ErrLeaseLost, aerr)
-		case aerr != nil:
-			return aerr
+		}
+		if err != nil {
+			return err
 		}
 		l.last = last
 		l.beside = append(l.beside, kept...)
