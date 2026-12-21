@@ -132,6 +132,11 @@ func grep(ctx context.Context, fsys fs.FS, base, rel string, q SearchRequest) (S
 	}
 	re, err := regexp.Compile("(?" + flags + ")" + q.Pattern)
 	if err != nil {
+		// The error quotes the expression, which reads as the caller wrote
+		// it when that alone is what does not compile.
+		if _, perr := regexp.Compile(q.Pattern); perr != nil {
+			err = perr
+		}
 		return SearchResult{}, fmt.Errorf("machine: the pattern is not a valid RE2 expression: %w", err)
 	}
 	mode := cmp.Or(q.OutputMode, ModeFiles)
