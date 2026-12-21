@@ -50,7 +50,7 @@ snapshots are not. Migrations follow the family's shared
 | `trigger_sessions` (added by [[022-triggers]]) | `(trigger_id, key)` | the session a key's last start began, written under the trigger's lease with the firing that starts it and cleared once the session is seen ended ([[022-triggers]]) |
 | `credentials` | `id` | `name`, `owner`, `service`, the wrapped data key, the key index, nonce and ciphertext ([[018-credentials-and-secrets]]) |
 | `memory_stores` | `id` | `name`, `owner`, `description`, `created_at`; documents live in the memory backend ([[020-memory-stores]]) |
-| `idempotency_keys` | `(subject, key)` | the route, the body's hash, `done`, the stored answer (`status`, `content_type`, `body` as bytes), `expires_at` ([[015-api]]) |
+| `idempotency_keys` | `(subject, key)` | the route, the body's hash, `done`, the stored answer (`status`, `content_type`, `body` as bytes), the session the answer tells of, `expires_at` ([[015-api]]) |
 | `sink_outbox` | `id` | a sink event awaiting delivery ([[023-events-and-observability]]) |
 
 `toposd serve` applies the migrations at start on `TOPOS_DB_URL`

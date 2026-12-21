@@ -128,7 +128,10 @@ type Idempotency struct {
 	Status      int
 	ContentType string
 	Body        []byte
-	ExpiresAt   time.Time
+	// SessionID is the session the answer tells of, whose delete removes
+	// the record; empty for an answer about no session.
+	SessionID string
+	ExpiresAt time.Time
 }
 
 // Idempotencies keeps idempotency records.
@@ -151,6 +154,9 @@ type Idempotencies interface {
 	// or not. A record holds its answer, which may be a person's message,
 	// so none is kept past the time a repeat reads it.
 	PruneIdempotency(ctx context.Context, now time.Time) error
+	// DropIdempotency removes every record whose answer tells of the
+	// session id, which was deleted.
+	DropIdempotency(ctx context.Context, id string) error
 }
 
 // Store is every object store toposd needs beside session.Store.

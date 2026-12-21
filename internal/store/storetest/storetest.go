@@ -61,6 +61,7 @@ func Run(t *testing.T, f Factory) {
 	t.Run("idempotency", func(t *testing.T) { idempotency(t, f) })
 	t.Run("idempotency replaced reservation", func(t *testing.T) { idempotencyReplaced(t, f) })
 	t.Run("idempotency prune", func(t *testing.T) { idempotencyPrune(t, f) })
+	t.Run("idempotency drop", func(t *testing.T) { idempotencyDrop(t, f) })
 	t.Run("triggers", func(t *testing.T) { triggers(t, f) })
 	t.Run("trigger schedules", func(t *testing.T) { triggerSchedules(t, f) })
 	t.Run("trigger leases", func(t *testing.T) { triggerLeases(t, f) })
@@ -577,6 +578,53 @@ func idempotencyPrune(t *testing.T, f Factory) {
 	}
 	if err := st.PruneIdempotency(ctx, clock.Now()); err != nil {
 		t.Fatalf("a prune with nothing to remove: %v", err)
+	}
+}
+
+// idempotencyDrop: a drop removes the answers that tell of one session and
+// no other, and a key that is used again keeps nothing of the session its
+// first answer told of.
+func idempotencyDrop(t *testing.T, f Factory) {
+	ctx := t.Context()
+	clock := NewClock()
+	st := f(t, clock.Now)
+	answer := func(key, session string) store.Idempotency {
+		t.Helper()
+		r := store.Idempotency{Subject: "alice", Key: key, Route: "POST /v1/sessions", BodyHash: "h", ExpiresAt: clock.Now().Add(time.Hour)}
+		if _, fresh, err := st.Begin(ctx, r); err != nil || !fresh {
+			t.Fatalf("Begin %s: %v, %v", key, fresh, err)
+		}
+		r.Status, r.SessionID = 201, session
+		if err := st.Finish(ctx, r); err != nil {
+			t.Fatal(err)
+		}
+		return r
+	}
+	gone, other, none := answer("gone", "ses_1"), answer("other", "ses_2"), answer("none", "")
+	clock.Advance(time.Minute)
+	if err := st.DropIdempotency(ctx, "ses_1"); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.Finish(ctx, gone); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("the dropped session's answer: %v", err)
+	}
+	for _, r := range []store.Idempotency{other, none} {
+		if held, fresh, err := st.Begin(ctx, r); err != nil || fresh || !held.Done {
+			t.Fatalf("the answer %s after another session's drop: %+v, %v, %v", r.Key, held, fresh, err)
+		}
+	}
+	// The key is taken again once its answer expired.
+	clock.Advance(time.Hour)
+	again := other
+	again.SessionID, again.ExpiresAt = "", clock.Now().Add(time.Hour)
+	if _, fresh, err := st.Begin(ctx, again); err != nil || !fresh {
+		t.Fatalf("Begin of an expired key: %v, %v", fresh, err)
+	}
+	if err := st.DropIdempotency(ctx, "ses_2"); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.Finish(ctx, again); err != nil {
+		t.Fatalf("a key used again after the drop of its first session: %v", err)
 	}
 }
 

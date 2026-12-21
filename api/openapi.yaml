@@ -459,7 +459,7 @@ paths:
             type: string
         - name: Idempotency-Key
           in: header
-          description: "A key the caller makes unique to the request, so it can send the request again without doing it twice. A repeat from the same caller with the same key, route and body within 24 hours answers the first answer again, with the header Idempotent-Replayed: true. The same key with another route or body is idempotency_conflict (409). A repeat while the first request is still being answered is conflict (409), and the first request still completes. An answer of 5xx keeps nothing, so the request may be sent again with the same key."
+          description: "A key the caller makes unique to the request, so it can send the request again without doing it twice. A repeat from the same caller with the same key, route and body within 24 hours answers the first answer again, with the header Idempotent-Replayed: true. The same key with another route or body is idempotency_conflict (409). A repeat while the first request is still being answered is conflict (409), and the first request still completes. An answer of 5xx keeps nothing, so the request may be sent again with the same key. The answers that tell of a session are deleted with it, so a key used for one is free again."
           schema:
             type: string
             minLength: 1
@@ -531,7 +531,7 @@ paths:
       parameters:
         - name: Idempotency-Key
           in: header
-          description: "A key the caller makes unique to the request, so it can send the request again without doing it twice. A repeat from the same caller with the same key, route and body within 24 hours answers the first answer again, with the header Idempotent-Replayed: true. The same key with another route or body is idempotency_conflict (409). A repeat while the first request is still being answered is conflict (409), and the first request still completes. An answer of 5xx keeps nothing, so the request may be sent again with the same key."
+          description: "A key the caller makes unique to the request, so it can send the request again without doing it twice. A repeat from the same caller with the same key, route and body within 24 hours answers the first answer again, with the header Idempotent-Replayed: true. The same key with another route or body is idempotency_conflict (409). A repeat while the first request is still being answered is conflict (409), and the first request still completes. An answer of 5xx keeps nothing, so the request may be sent again with the same key. The answers that tell of a session are deleted with it, so a key used for one is free again."
           schema:
             type: string
             minLength: 1
@@ -1169,7 +1169,7 @@ paths:
             type: string
         - name: Idempotency-Key
           in: header
-          description: "A key the caller makes unique to the request, so it can send the request again without doing it twice. A repeat from the same caller with the same key, route and body within 24 hours answers the first answer again, with the header Idempotent-Replayed: true. The same key with another route or body is idempotency_conflict (409). A repeat while the first request is still being answered is conflict (409), and the first request still completes. An answer of 5xx keeps nothing, so the request may be sent again with the same key."
+          description: "A key the caller makes unique to the request, so it can send the request again without doing it twice. A repeat from the same caller with the same key, route and body within 24 hours answers the first answer again, with the header Idempotent-Replayed: true. The same key with another route or body is idempotency_conflict (409). A repeat while the first request is still being answered is conflict (409), and the first request still completes. An answer of 5xx keeps nothing, so the request may be sent again with the same key. The answers that tell of a session are deleted with it, so a key used for one is free again."
           schema:
             type: string
             minLength: 1
@@ -1249,7 +1249,7 @@ paths:
             type: string
         - name: Idempotency-Key
           in: header
-          description: "A key the caller makes unique to the request, so it can send the request again without doing it twice. A repeat from the same caller with the same key, route and body within 24 hours answers the first answer again, with the header Idempotent-Replayed: true. The same key with another route or body is idempotency_conflict (409). A repeat while the first request is still being answered is conflict (409), and the first request still completes. An answer of 5xx keeps nothing, so the request may be sent again with the same key."
+          description: "A key the caller makes unique to the request, so it can send the request again without doing it twice. A repeat from the same caller with the same key, route and body within 24 hours answers the first answer again, with the header Idempotent-Replayed: true. The same key with another route or body is idempotency_conflict (409). A repeat while the first request is still being answered is conflict (409), and the first request still completes. An answer of 5xx keeps nothing, so the request may be sent again with the same key. The answers that tell of a session are deleted with it, so a key used for one is free again."
           schema:
             type: string
             minLength: 1
@@ -1339,7 +1339,7 @@ paths:
             type: string
         - name: Idempotency-Key
           in: header
-          description: "A key the caller makes unique to the request, so it can send the request again without doing it twice. A repeat from the same caller with the same key, route and body within 24 hours answers the first answer again, with the header Idempotent-Replayed: true. The same key with another route or body is idempotency_conflict (409). A repeat while the first request is still being answered is conflict (409), and the first request still completes. An answer of 5xx keeps nothing, so the request may be sent again with the same key."
+          description: "A key the caller makes unique to the request, so it can send the request again without doing it twice. A repeat from the same caller with the same key, route and body within 24 hours answers the first answer again, with the header Idempotent-Replayed: true. The same key with another route or body is idempotency_conflict (409). A repeat while the first request is still being answered is conflict (409), and the first request still completes. An answer of 5xx keeps nothing, so the request may be sent again with the same key. The answers that tell of a session are deleted with it, so a key used for one is free again."
           schema:
             type: string
             minLength: 1
@@ -1412,7 +1412,7 @@ paths:
             type: string
         - name: Idempotency-Key
           in: header
-          description: "A key the caller makes unique to the request, so it can send the request again without doing it twice. A repeat from the same caller with the same key, route and body within 24 hours answers the first answer again, with the header Idempotent-Replayed: true. The same key with another route or body is idempotency_conflict (409). A repeat while the first request is still being answered is conflict (409), and the first request still completes. An answer of 5xx keeps nothing, so the request may be sent again with the same key."
+          description: "A key the caller makes unique to the request, so it can send the request again without doing it twice. A repeat from the same caller with the same key, route and body within 24 hours answers the first answer again, with the header Idempotent-Replayed: true. The same key with another route or body is idempotency_conflict (409). A repeat while the first request is still being answered is conflict (409), and the first request still completes. An answer of 5xx keeps nothing, so the request may be sent again with the same key. The answers that tell of a session are deleted with it, so a key used for one is free again."
           schema:
             type: string
             minLength: 1
@@ -1483,7 +1483,7 @@ paths:
             type: string
         - name: Idempotency-Key
           in: header
-          description: "A key the caller makes unique to the request, so it can send the request again without doing it twice. A repeat from the same caller with the same key, route and body within 24 hours answers the first answer again, with the header Idempotent-Replayed: true. The same key with another route or body is idempotency_conflict (409). A repeat while the first request is still being answered is conflict (409), and the first request still completes. An answer of 5xx keeps nothing, so the request may be sent again with the same key."
+          description: "A key the caller makes unique to the request, so it can send the request again without doing it twice. A repeat from the same caller with the same key, route and body within 24 hours answers the first answer again, with the header Idempotent-Replayed: true. The same key with another route or body is idempotency_conflict (409). A repeat while the first request is still being answered is conflict (409), and the first request still completes. An answer of 5xx keeps nothing, so the request may be sent again with the same key. The answers that tell of a session are deleted with it, so a key used for one is free again."
           schema:
             type: string
             minLength: 1
@@ -1623,7 +1623,7 @@ paths:
             type: string
         - name: Idempotency-Key
           in: header
-          description: "A key the caller makes unique to the request, so it can send the request again without doing it twice. A repeat from the same caller with the same key, route and body within 24 hours answers the first answer again, with the header Idempotent-Replayed: true. The same key with another route or body is idempotency_conflict (409). A repeat while the first request is still being answered is conflict (409), and the first request still completes. An answer of 5xx keeps nothing, so the request may be sent again with the same key."
+          description: "A key the caller makes unique to the request, so it can send the request again without doing it twice. A repeat from the same caller with the same key, route and body within 24 hours answers the first answer again, with the header Idempotent-Replayed: true. The same key with another route or body is idempotency_conflict (409). A repeat while the first request is still being answered is conflict (409), and the first request still completes. An answer of 5xx keeps nothing, so the request may be sent again with the same key. The answers that tell of a session are deleted with it, so a key used for one is free again."
           schema:
             type: string
             minLength: 1
@@ -1794,7 +1794,7 @@ paths:
             type: string
         - name: Idempotency-Key
           in: header
-          description: "A key the caller makes unique to the request, so it can send the request again without doing it twice. A repeat from the same caller with the same key, route and body within 24 hours answers the first answer again, with the header Idempotent-Replayed: true. The same key with another route or body is idempotency_conflict (409). A repeat while the first request is still being answered is conflict (409), and the first request still completes. An answer of 5xx keeps nothing, so the request may be sent again with the same key."
+          description: "A key the caller makes unique to the request, so it can send the request again without doing it twice. A repeat from the same caller with the same key, route and body within 24 hours answers the first answer again, with the header Idempotent-Replayed: true. The same key with another route or body is idempotency_conflict (409). A repeat while the first request is still being answered is conflict (409), and the first request still completes. An answer of 5xx keeps nothing, so the request may be sent again with the same key. The answers that tell of a session are deleted with it, so a key used for one is free again."
           schema:
             type: string
             minLength: 1
@@ -2252,7 +2252,7 @@ paths:
             type: string
         - name: Idempotency-Key
           in: header
-          description: "A key the caller makes unique to the request, so it can send the request again without doing it twice. A repeat from the same caller with the same key, route and body within 24 hours answers the first answer again, with the header Idempotent-Replayed: true. The same key with another route or body is idempotency_conflict (409). A repeat while the first request is still being answered is conflict (409), and the first request still completes. An answer of 5xx keeps nothing, so the request may be sent again with the same key."
+          description: "A key the caller makes unique to the request, so it can send the request again without doing it twice. A repeat from the same caller with the same key, route and body within 24 hours answers the first answer again, with the header Idempotent-Replayed: true. The same key with another route or body is idempotency_conflict (409). A repeat while the first request is still being answered is conflict (409), and the first request still completes. An answer of 5xx keeps nothing, so the request may be sent again with the same key. The answers that tell of a session are deleted with it, so a key used for one is free again."
           schema:
             type: string
             minLength: 1

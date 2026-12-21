@@ -287,7 +287,7 @@ func (s *Store) Begin(ctx context.Context, r store.Idempotency) (store.Idempoten
 				return nil
 			}
 			if _, err := tx.Exec(ctx, `UPDATE idempotency_keys SET route = $3, body_hash = $4, done = false, status = $5,
-				content_type = $6, body = $7, expires_at = $8 WHERE subject = $1 AND key = $2`,
+				content_type = $6, body = $7, session_id = NULL, expires_at = $8 WHERE subject = $1 AND key = $2`,
 				r.Subject, r.Key, r.Route, r.BodyHash, r.Status, r.ContentType, r.Body, r.ExpiresAt); err != nil {
 				return fmt.Errorf("postgres: replace an expired idempotency record: %w", err)
 			}
@@ -304,8 +304,8 @@ func (s *Store) Begin(ctx context.Context, r store.Idempotency) (store.Idempoten
 
 func (s *Store) Finish(ctx context.Context, r store.Idempotency) error {
 	tag, err := s.pool.Exec(ctx, `UPDATE idempotency_keys SET route = $3, body_hash = $4, done = true, status = $5,
-		content_type = $6, body = $7 WHERE subject = $1 AND key = $2 AND expires_at = $8 AND NOT done`,
-		r.Subject, r.Key, r.Route, r.BodyHash, r.Status, r.ContentType, r.Body, r.ExpiresAt)
+		content_type = $6, body = $7, session_id = NULLIF($9, '') WHERE subject = $1 AND key = $2 AND expires_at = $8 AND NOT done`,
+		r.Subject, r.Key, r.Route, r.BodyHash, r.Status, r.ContentType, r.Body, r.ExpiresAt, r.SessionID)
 	if err != nil {
 		return fmt.Errorf("postgres: finish an idempotency record: %w", err)
 	}
@@ -359,6 +359,13 @@ func (s *Store) PruneIdempotency(ctx context.Context, now time.Time) error {
 			return nil
 		}
 	}
+}
+
+func (s *Store) DropIdempotency(ctx context.Context, id string) error {
+	if _, err := s.pool.Exec(ctx, `DELETE FROM idempotency_keys WHERE session_id = $1`, id); err != nil {
+		return fmt.Errorf("postgres: remove the idempotency records of %s: %w", id, err)
+	}
+	return nil
 }
 
 var _ store.Store = (*Store)(nil)

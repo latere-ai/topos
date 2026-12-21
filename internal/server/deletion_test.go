@@ -141,6 +141,70 @@ func TestADeletedSessionIsGoneFromEveryRead(t *testing.T) {
 	}
 }
 
+// answerKept reports whether the store holds a record of subject's key: a
+// finish tells one it holds from none.
+func (f *fixture) answerKept(subject, key string) bool {
+	f.t.Helper()
+	return !errors.Is(f.objects.Finish(f.t.Context(), store.Idempotency{Subject: subject, Key: key}), store.ErrNotFound)
+}
+
+// TestADeletedSessionsAnswersGoWithIt: the answers kept for idempotency
+// keys that tell of a session, its create's and its sends', which hold its
+// messages, go with it, whether a person deletes it or its retention
+// passes; the answers of its fork and of another session stay.
+func TestADeletedSessionsAnswersGoWithIt(t *testing.T) {
+	for name, remove := range map[string]func(*fixture, *time.Time, string){
+		"a person's delete": func(f *fixture, _ *time.Time, id string) {
+			if a, _ := f.deleteAs("alice", id); a.status != http.StatusNoContent {
+				t.Fatalf("delete: %d %s", a.status, a.body)
+			}
+		},
+		"the end of its retention": func(f *fixture, now *time.Time, id string) {
+			f.appendTo(id, 1, session.SessionStatus{Status: session.StatusEnded, StopReason: session.StopCompleted})
+			*now = time.Now().Add(2 * time.Hour)
+			if err := f.api.Reap(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			now := time.Now()
+			f := newFixture(t, func(o *Options) { o.Now = func() time.Time { return now } })
+			f.allowBy(func(authz.Request) authorizer.WireLimits { return authorizer.WireLimits{Retention: "1h"} })
+			f.apply("alice", "reviewer", "Review.")
+			post := func(path, body, key string) (made session.Session) {
+				t.Helper()
+				a := f.do(http.MethodPost, "/v1/sessions"+path, "alice", body, "Idempotency-Key", key)
+				if a.status >= http.StatusBadRequest {
+					t.Fatalf("POST %s: %d %s", path, a.status, a.body)
+				}
+				if !f.answerKept(alice, key) {
+					t.Fatalf("the answer of the %s is not kept", key)
+				}
+				if a.status == http.StatusCreated {
+					a.decode(t, &made)
+				}
+				return made
+			}
+			const create = `{"agent":"reviewer","message":"Hello."}`
+			s := post("", create, "create")
+			f.turn(s.ID, 1, "Done.", 1)
+			post("/"+s.ID+"/fork", `{}`, "fork")
+			post("/"+s.ID+"/events", `{"type":"user.message","payload":{"content":[{"type":"text","text":"Between us."}]}}`, "send")
+			post("", create, "session beside it")
+			remove(f, &now, s.ID)
+			if _, err := f.sessions.Get(t.Context(), s.ID); !errors.Is(err, session.ErrNotFound) {
+				t.Fatalf("the session after it was removed: %v", err)
+			}
+			for key, want := range map[string]bool{"create": false, "send": false, "fork": true, "session beside it": true} {
+				if got := f.answerKept(alice, key); got != want {
+					t.Errorf("the answer of the %s is kept: %v, want %v", key, got, want)
+				}
+			}
+		})
+	}
+}
+
 // TestDeletingARunningSessionAsksNothing: a delete of a running session is
 // conflict and asks no session.delete, whose allow a decider may act on
 // before it answers, and the session stays; once the turn closes, the

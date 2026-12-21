@@ -63,7 +63,11 @@ func (s *Server) Reap(ctx context.Context) error {
 		if now.Before(sess.UpdatedAt.Add(keep)) {
 			return nil
 		}
-		return skipHeld(s.o.Sessions.Delete(ctx, sess.ID))
+		if err := s.o.Sessions.Delete(ctx, sess.ID); err != nil {
+			return skipHeld(err)
+		}
+		s.dropAnswers(ctx, sess.ID)
+		return nil
 	}))
 	errs = append(errs, s.o.Objects.PruneIdempotency(ctx, now))
 	// A store that keeps blob bodies outside sweeps the ones a crash left

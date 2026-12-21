@@ -80,6 +80,7 @@ func (c *call) asker() asker {
 
 // replySession answers a session with its stream's URL.
 func (c *call) replySession(status int, s session.Session) error {
+	c.about = s.ID
 	c.w.Header().Set("Link", "<"+c.url("/sessions/"+s.ID+"/stream", nil)+`>; rel="stream"`)
 	return c.reply(status, s)
 }
@@ -1218,6 +1219,7 @@ func (c *call) deleteSession() error {
 	}
 	// The session is gone whatever its leftovers do, so a failed removal
 	// is logged for the operator and the delete still succeeds.
+	c.s.dropAnswers(ctx, s.ID)
 	if c.s.o.Deleted != nil {
 		if err := c.s.o.Deleted(s.ID); err != nil {
 			c.s.o.Log.ErrorContext(c.r.Context(), "remove a deleted session's files", "session", s.ID, "err", err)
@@ -1225,6 +1227,15 @@ func (c *call) deleteSession() error {
 	}
 	c.w.WriteHeader(http.StatusNoContent)
 	return nil
+}
+
+// dropAnswers removes the answers kept for idempotency keys that tell of
+// the deleted session id, which can hold its messages. One a failure
+// leaves is removed when it expires.
+func (s *Server) dropAnswers(ctx context.Context, id string) {
+	if err := s.o.Objects.DropIdempotency(ctx, id); err != nil {
+		s.o.Log.ErrorContext(ctx, "remove the answers kept of a deleted session", "session", id, "err", err)
+	}
 }
 
 // deleteFree deletes the session id once no runner holds its lease,

@@ -318,6 +318,10 @@ type call struct {
 	r      *http.Request
 	rt     *route
 	caller auth.Caller
+	// about is the session a session route's answer tells of, "" for any
+	// other route: the one its path names, or the one a create or a fork
+	// made. A record of the answer goes with that session.
+	about string
 }
 
 func (s *Server) serve(w http.ResponseWriter, r *http.Request, rt *route) {
@@ -328,6 +332,9 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, rt *route) {
 	r.Header.Set(requestid.Header, id)
 	w.Header().Set(requestid.Header, id)
 	c := &call{s: s, w: w, r: r, rt: rt}
+	if strings.HasPrefix(rt.path, "/sessions/") {
+		c.about = r.PathValue("id")
+	}
 	if !rt.public {
 		caller, err := s.o.Verifier.Authenticate(r)
 		if err != nil {
@@ -521,7 +528,7 @@ func (s *Server) idempotent(ctx context.Context, c *call) {
 		}
 		return
 	}
-	rec.Status, rec.ContentType, rec.Body = rw.status, rw.Header().Get("Content-Type"), rw.body.Bytes()
+	rec.Status, rec.ContentType, rec.Body, rec.SessionID = rw.status, rw.Header().Get("Content-Type"), rw.body.Bytes(), c.about
 	if err := s.o.Objects.Finish(ctx, rec); err != nil {
 		s.o.Log.ErrorContext(ctx, "store an idempotent answer", "err", err)
 	}

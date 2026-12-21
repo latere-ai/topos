@@ -224,6 +224,13 @@ func (m *Memory) PruneIdempotency(_ context.Context, now time.Time) error {
 	return nil
 }
 
+func (m *Memory) DropIdempotency(_ context.Context, id string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	maps.DeleteFunc(m.idem, func(_ [2]string, r Idempotency) bool { return r.SessionID == id })
+	return nil
+}
+
 // CheckVersion is the shape every PutVersion refuses before it looks at
 // the stored state.
 func CheckVersion(a Agent, v AgentVersion) error {

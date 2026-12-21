@@ -112,6 +112,7 @@ type idempotencyFile struct {
 	Status      int       `json:"status"`
 	ContentType string    `json:"content_type"`
 	Body        []byte    `json:"body"`
+	SessionID   string    `json:"session_id,omitempty"`
 	ExpiresAt   time.Time `json:"expires_at"`
 }
 
@@ -473,6 +474,10 @@ func (s *Store) PruneIdempotency(_ context.Context, now time.Time) error {
 	return s.removeIdempotency(func(f idempotencyFile) bool { return !now.Before(f.ExpiresAt) })
 }
 
+func (s *Store) DropIdempotency(_ context.Context, id string) error {
+	return s.removeIdempotency(func(f idempotencyFile) bool { return f.SessionID == id })
+}
+
 // removeIdempotency removes the records gone reports. A file that does not
 // read is left, and its error returned once the others are done.
 func (s *Store) removeIdempotency(gone func(idempotencyFile) bool) error {
@@ -525,14 +530,14 @@ func (s *Store) readIdempotency(subject, key string) (store.Idempotency, bool, e
 	}
 	return store.Idempotency{
 		Subject: f.Subject, Key: f.Key, Route: f.Route, BodyHash: f.BodyHash, Done: f.Done,
-		Status: f.Status, ContentType: f.ContentType, Body: f.Body, ExpiresAt: f.ExpiresAt.UTC(),
+		Status: f.Status, ContentType: f.ContentType, Body: f.Body, SessionID: f.SessionID, ExpiresAt: f.ExpiresAt.UTC(),
 	}, true, nil
 }
 
 func (s *Store) writeIdempotency(r store.Idempotency) error {
 	return write(s.idempotencyPath(r.Subject, r.Key), idempotencyFile{
 		Subject: r.Subject, Key: r.Key, Route: r.Route, BodyHash: r.BodyHash, Done: r.Done,
-		Status: r.Status, ContentType: r.ContentType, Body: r.Body, ExpiresAt: r.ExpiresAt,
+		Status: r.Status, ContentType: r.ContentType, Body: r.Body, SessionID: r.SessionID, ExpiresAt: r.ExpiresAt,
 	})
 }
 

@@ -51,8 +51,8 @@ with its test. In short:
   sandbox, its Secrets at Cella and a checkpoint kept at the git host are
   the installation's to remove.
 - **An answer kept for an `Idempotency-Key`** may hold the message it
-  answered. It is removed within ten minutes of its expiry, 24 hours
-  after the request.
+  answered. It goes with its session, and at the latest within ten
+  minutes of its expiry, 24 hours after the request.
 - **A redaction** (`POST /v1/sessions/{id}/events/{event_id}/redact`)
   replaces one event's content with a tombstone. A kept file that no
   other event names is deleted, from the files service's folder too.
