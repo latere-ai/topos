@@ -143,21 +143,21 @@ type span struct{ lo, hi int }
 // closed range a-b with b at least a, or an open range a-; pages count
 // from 1, and space around a part or a dash is allowed.
 func spans(expr string) ([]span, error) {
-	bad := func(why string) ([]span, error) {
-		return nil, fmt.Errorf("parsing: the pages %q are not a selection such as 1-5,7 or 9-: %s", expr, why)
+	bad := func(why string) error {
+		return fmt.Errorf("parsing: the pages %q are not a selection such as 1-5,7 or 9-: %s", expr, why)
 	}
 	if len(expr) > MaxSelection {
-		return bad(fmt.Sprintf("it is longer than %d bytes", MaxSelection))
+		return nil, bad(fmt.Sprintf("it is longer than %d bytes", MaxSelection))
 	}
 	if strings.TrimSpace(expr) == "" {
-		return bad("it is empty")
+		return nil, bad("it is empty")
 	}
 	var out []span
 	for part := range strings.SplitSeq(expr, ",") {
 		lo, hi, ranged := strings.Cut(strings.TrimSpace(part), "-")
 		a, err := strconv.Atoi(strings.TrimSpace(lo))
 		if err != nil || a < 1 {
-			return bad(fmt.Sprintf("%q does not start with a page from 1", strings.TrimSpace(part)))
+			return nil, bad(fmt.Sprintf("%q does not start with a page from 1", strings.TrimSpace(part)))
 		}
 		s := span{a, a}
 		if ranged {
@@ -165,7 +165,7 @@ func spans(expr string) ([]span, error) {
 			if hi = strings.TrimSpace(hi); hi != "" {
 				b, err := strconv.Atoi(hi)
 				if err != nil || b < a {
-					return bad(fmt.Sprintf("%q does not end with a page from %d", strings.TrimSpace(part), a))
+					return nil, bad(fmt.Sprintf("%q does not end with a page from %d", strings.TrimSpace(part), a))
 				}
 				s.hi = b
 			}
