@@ -67,7 +67,7 @@ func TestReopenReadsEverythingBack(t *testing.T) {
 		t.Fatal(err)
 	}
 	done.Status, done.ContentType, done.Body = 201, "application/json", []byte(`{"id":"ses_1"}`)
-	if err := st.Finish(t.Context(), done); err != nil {
+	if err := st.Finish(t.Context(), done, done.ExpiresAt); err != nil {
 		t.Fatal(err)
 	}
 	running := store.Idempotency{Subject: "bob", Key: "k2", Route: "POST /v1/agents", BodyHash: "h2", ExpiresAt: clock.Now().Add(time.Hour)}
@@ -228,7 +228,7 @@ func TestWriteFailuresLeaveTheStoreAsItWas(t *testing.T) {
 	if a, err := st.Agent(t.Context(), id); err != nil || a.ArchivedAt != nil {
 		t.Fatalf("a failed archive archived %+v, %v", a, err)
 	}
-	if err := st.Finish(t.Context(), r); !errors.Is(err, injected) {
+	if err := st.Finish(t.Context(), r, r.ExpiresAt); !errors.Is(err, injected) {
 		t.Fatalf("finish: %v", err)
 	}
 	other := r
@@ -391,7 +391,7 @@ func TestACorruptIdempotencyRecordIsRefused(t *testing.T) {
 	if _, _, err := st.Begin(t.Context(), r); !errors.Is(err, session.ErrCorrupt) {
 		t.Fatalf("an undecodable record: %v", err)
 	}
-	if err := st.Finish(t.Context(), r); !errors.Is(err, session.ErrCorrupt) {
+	if err := st.Finish(t.Context(), r, r.ExpiresAt); !errors.Is(err, session.ErrCorrupt) {
 		t.Fatalf("finishing an undecodable record: %v", err)
 	}
 	if err := os.WriteFile(path, []byte(`{"subject":"bob","key":"k"}`), 0o600); err != nil {

@@ -111,7 +111,7 @@ func TestIdempotencyWriters(t *testing.T) {
 			}
 			switch state {
 			case store.IdempotencyDone:
-				if err := st.Finish(ctx, record(key)); err != nil {
+				if err := st.Finish(ctx, record(key), expires); err != nil {
 					t.Fatalf("finish: %v", err)
 				}
 			case store.IdempotencyRemoved:
@@ -125,7 +125,7 @@ func TestIdempotencyWriters(t *testing.T) {
 		Move: func(key string, to store.IdempotencyState) error {
 			switch to {
 			case store.IdempotencyDone:
-				err := st.Finish(ctx, record(key))
+				err := st.Finish(ctx, record(key), expires)
 				if errors.Is(err, store.ErrNotFound) {
 					return fmt.Errorf("record %s is removed: %w", key, statemachine.ErrIllegalTransition)
 				}

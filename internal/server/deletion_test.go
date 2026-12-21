@@ -145,7 +145,7 @@ func TestADeletedSessionIsGoneFromEveryRead(t *testing.T) {
 // finish tells one it holds from none.
 func (f *fixture) answerKept(subject, key string) bool {
 	f.t.Helper()
-	return !errors.Is(f.objects.Finish(f.t.Context(), store.Idempotency{Subject: subject, Key: key}), store.ErrNotFound)
+	return !errors.Is(f.objects.Finish(f.t.Context(), store.Idempotency{Subject: subject, Key: key}, time.Time{}), store.ErrNotFound)
 }
 
 // TestADeletedSessionsAnswersGoWithIt: the answers kept for idempotency

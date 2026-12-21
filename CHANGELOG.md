@@ -20,6 +20,7 @@ committed: the commit log already holds that.
 - **A trigger's message is sent once across a restart.** When `toposd` stopped, or its database failed, between sending a wake's or a trigger's message and recording it, the next pass sent the message again, or started a second session. `toposd` now finishes the firing it is at before it stops, and a firing whose message is already in a session's log is recorded and not sent again.
 - **A schedule changed while its trigger fires starts at once.** A trigger applied with a new schedule at the moment the old one fired took the old schedule's next time, up to a day or a week away. It now fires next at the new schedule's own time.
 - **A forked session resumes on its own budget.** A fork that stopped on its budget, or waited for its machine, could not be resumed when its parent's spend and its own together reached the budget. The resume now counts what the fork spent itself, as its turns do.
+- **An `Idempotency-Key` whose request was cut short is free again after 5 minutes.** When the server stopped before it answered, every repeat with that key was refused as `conflict` for 24 hours. A repeat now runs the request again once the 5 minutes have passed.
 
 ## v0.72.1 - 2026-12-11
 

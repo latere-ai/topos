@@ -434,7 +434,7 @@ func (s *Store) Begin(_ context.Context, r store.Idempotency) (store.Idempotency
 	return r, true, nil
 }
 
-func (s *Store) Finish(_ context.Context, r store.Idempotency) error {
+func (s *Store) Finish(_ context.Context, r store.Idempotency, until time.Time) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	held, ok, err := s.readIdempotency(r.Subject, r.Key)
@@ -450,7 +450,7 @@ func (s *Store) Finish(_ context.Context, r store.Idempotency) error {
 	if held.Done {
 		return fmt.Errorf("the record already holds its answer: %w", store.IdempotencyTable.Check(store.IdempotencyDone, store.IdempotencyDone))
 	}
-	r.Done = true
+	r.Done, r.ExpiresAt = true, until
 	return s.writeIdempotency(r)
 }
 

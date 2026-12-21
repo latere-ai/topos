@@ -88,7 +88,7 @@ func TestTheReaperRemovesExpiredAnswers(t *testing.T) {
 		if err := f.api.Reap(t.Context()); err != nil {
 			t.Fatal(err)
 		}
-		return !errors.Is(f.objects.Finish(t.Context(), store.Idempotency{Subject: alice, Key: "k1"}), store.ErrNotFound)
+		return !errors.Is(f.objects.Finish(t.Context(), store.Idempotency{Subject: alice, Key: "k1"}, time.Time{}), store.ErrNotFound)
 	}
 	f.clock.Advance(IdempotencyTTL - time.Minute)
 	if !held() {

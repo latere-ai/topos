@@ -188,7 +188,7 @@ func (m *Memory) Begin(_ context.Context, r Idempotency) (Idempotency, bool, err
 	return r, true, nil
 }
 
-func (m *Memory) Finish(_ context.Context, r Idempotency) error {
+func (m *Memory) Finish(_ context.Context, r Idempotency, until time.Time) error {
 	k := [2]string{r.Subject, r.Key}
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -202,7 +202,7 @@ func (m *Memory) Finish(_ context.Context, r Idempotency) error {
 	if held.Done {
 		return fmt.Errorf("the record already holds its answer: %w", IdempotencyTable.Check(IdempotencyDone, IdempotencyDone))
 	}
-	r.Done = true
+	r.Done, r.ExpiresAt = true, until
 	m.idem[k] = r
 	return nil
 }

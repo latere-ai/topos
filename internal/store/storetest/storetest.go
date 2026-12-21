@@ -502,7 +502,8 @@ func lookup(t *testing.T, f Factory) {
 func idempotency(t *testing.T, f Factory) {
 	clock := NewClock()
 	st := f(t, clock.Now)
-	r := store.Idempotency{Subject: "alice", Key: "k1", Route: "POST /v1/sessions", BodyHash: "h1", ExpiresAt: clock.Now().Add(24 * time.Hour)}
+	reserve, keep := 5*time.Minute, 24*time.Hour
+	r := store.Idempotency{Subject: "alice", Key: "k1", Route: "POST /v1/sessions", BodyHash: "h1", ExpiresAt: clock.Now().Add(reserve)}
 	got, fresh, err := st.Begin(t.Context(), r)
 	if err != nil || !fresh || got.Done {
 		t.Fatalf("Begin %+v, %v, %v", got, fresh, err)
@@ -512,9 +513,11 @@ func idempotency(t *testing.T, f Factory) {
 		t.Fatalf("a second Begin while the first runs: %+v, %v, %v", held, fresh, err)
 	}
 	r.Status, r.ContentType, r.Body = 201, "application/json", []byte(`{"id":"ses_1"}`)
-	if err := st.Finish(t.Context(), r); err != nil {
+	if err := st.Finish(t.Context(), r, clock.Now().Add(keep)); err != nil {
 		t.Fatal(err)
 	}
+	// The answer is kept to its own expiry, past the reservation's.
+	clock.Advance(keep - time.Second)
 	held, fresh, err = st.Begin(t.Context(), r)
 	if err != nil || fresh || !held.Done || held.Status != 201 || string(held.Body) != `{"id":"ses_1"}` || held.ContentType != "application/json" {
 		t.Fatalf("a repeat after the answer: %+v, %v, %v", held, fresh, err)
@@ -524,7 +527,7 @@ func idempotency(t *testing.T, f Factory) {
 	if _, fresh, err := st.Begin(t.Context(), other); err != nil || !fresh {
 		t.Fatalf("the same key from another subject: %v, %v", fresh, err)
 	}
-	clock.Advance(25 * time.Hour)
+	clock.Advance(time.Hour)
 	if _, fresh, err := st.Begin(t.Context(), r); err != nil || !fresh {
 		t.Fatalf("a key past its expiry: %v, %v", fresh, err)
 	}
@@ -534,7 +537,7 @@ func idempotency(t *testing.T, f Factory) {
 	if _, fresh, err := st.Begin(t.Context(), r); err != nil || !fresh {
 		t.Fatalf("a key after its request was abandoned: %v, %v", fresh, err)
 	}
-	if err := st.Finish(t.Context(), store.Idempotency{Subject: "carol", Key: "none"}); !errors.Is(err, store.ErrNotFound) {
+	if err := st.Finish(t.Context(), store.Idempotency{Subject: "carol", Key: "none"}, clock.Now()); !errors.Is(err, store.ErrNotFound) {
 		t.Fatalf("finishing a record never begun: %v", err)
 	}
 }
@@ -556,7 +559,7 @@ func idempotencyPrune(t *testing.T, f Factory) {
 	finish := func(r store.Idempotency) {
 		t.Helper()
 		r.Status, r.ContentType, r.Body = 201, "application/json", []byte(`{"id":"ses_1"}`)
-		if err := st.Finish(ctx, r); err != nil {
+		if err := st.Finish(ctx, r, r.ExpiresAt); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -568,7 +571,7 @@ func idempotencyPrune(t *testing.T, f Factory) {
 		t.Fatal(err)
 	}
 	for _, r := range []store.Idempotency{answered, unanswered} {
-		if err := st.Finish(ctx, r); !errors.Is(err, store.ErrNotFound) {
+		if err := st.Finish(ctx, r, r.ExpiresAt); !errors.Is(err, store.ErrNotFound) {
 			t.Fatalf("the expired record %s after a prune: %v", r.Key, err)
 		}
 	}
@@ -595,7 +598,7 @@ func idempotencyDrop(t *testing.T, f Factory) {
 			t.Fatalf("Begin %s: %v, %v", key, fresh, err)
 		}
 		r.Status, r.SessionID = 201, session
-		if err := st.Finish(ctx, r); err != nil {
+		if err := st.Finish(ctx, r, r.ExpiresAt); err != nil {
 			t.Fatal(err)
 		}
 		return r
@@ -605,7 +608,7 @@ func idempotencyDrop(t *testing.T, f Factory) {
 	if err := st.DropIdempotency(ctx, "ses_1"); err != nil {
 		t.Fatal(err)
 	}
-	if err := st.Finish(ctx, gone); !errors.Is(err, store.ErrNotFound) {
+	if err := st.Finish(ctx, gone, gone.ExpiresAt); !errors.Is(err, store.ErrNotFound) {
 		t.Fatalf("the dropped session's answer: %v", err)
 	}
 	for _, r := range []store.Idempotency{other, none} {
@@ -623,7 +626,7 @@ func idempotencyDrop(t *testing.T, f Factory) {
 	if err := st.DropIdempotency(ctx, "ses_2"); err != nil {
 		t.Fatal(err)
 	}
-	if err := st.Finish(ctx, again); err != nil {
+	if err := st.Finish(ctx, again, again.ExpiresAt); err != nil {
 		t.Fatalf("a key used again after the drop of its first session: %v", err)
 	}
 }
@@ -649,7 +652,7 @@ func idempotencyReplaced(t *testing.T, f Factory) {
 		t.Fatalf("B replaces the expired reservation: %v, %v", fresh, err)
 	}
 	a.Status, a.ContentType, a.Body = 201, "application/json", []byte(`{"id":"from_a"}`)
-	if err := st.Finish(ctx, a); !errors.Is(err, statemachine.ErrIllegalTransition) {
+	if err := st.Finish(ctx, a, a.ExpiresAt); !errors.Is(err, statemachine.ErrIllegalTransition) {
 		t.Fatalf("A finishes a replaced reservation: %v", err)
 	}
 	if err := st.Abandon(ctx, a); err != nil {
@@ -660,17 +663,17 @@ func idempotencyReplaced(t *testing.T, f Factory) {
 		t.Fatalf("B's reservation after A's Finish and Abandon: %+v, %v, %v", held, fresh, err)
 	}
 	b.Status, b.ContentType, b.Body = 200, "application/json", []byte(`{"id":"from_b"}`)
-	if err := st.Finish(ctx, b); err != nil {
+	if err := st.Finish(ctx, b, b.ExpiresAt); err != nil {
 		t.Fatalf("B finishes its own reservation: %v", err)
 	}
 	held, fresh, err = st.Begin(ctx, b)
 	if err != nil || fresh || !held.Done || held.Status != 200 || string(held.Body) != `{"id":"from_b"}` {
 		t.Fatalf("a repeat after B's answer: %+v, %v, %v", held, fresh, err)
 	}
-	if err := st.Finish(ctx, b); !errors.Is(err, statemachine.ErrIllegalTransition) {
+	if err := st.Finish(ctx, b, b.ExpiresAt); !errors.Is(err, statemachine.ErrIllegalTransition) {
 		t.Fatalf("B finishes its answer twice: %v", err)
 	}
-	if err := st.Finish(ctx, a); !errors.Is(err, statemachine.ErrIllegalTransition) {
+	if err := st.Finish(ctx, a, a.ExpiresAt); !errors.Is(err, statemachine.ErrIllegalTransition) {
 		t.Fatalf("A finishes over B's answer: %v", err)
 	}
 	if err := st.Abandon(ctx, a); err != nil {

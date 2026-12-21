@@ -302,10 +302,10 @@ func (s *Store) Begin(ctx context.Context, r store.Idempotency) (store.Idempoten
 	return out, fresh, nil
 }
 
-func (s *Store) Finish(ctx context.Context, r store.Idempotency) error {
+func (s *Store) Finish(ctx context.Context, r store.Idempotency, until time.Time) error {
 	tag, err := s.pool.Exec(ctx, `UPDATE idempotency_keys SET route = $3, body_hash = $4, done = true, status = $5,
-		content_type = $6, body = $7, session_id = NULLIF($9, '') WHERE subject = $1 AND key = $2 AND expires_at = $8 AND NOT done`,
-		r.Subject, r.Key, r.Route, r.BodyHash, r.Status, r.ContentType, r.Body, r.ExpiresAt, r.SessionID)
+		content_type = $6, body = $7, session_id = NULLIF($9, ''), expires_at = $10 WHERE subject = $1 AND key = $2 AND expires_at = $8 AND NOT done`,
+		r.Subject, r.Key, r.Route, r.BodyHash, r.Status, r.ContentType, r.Body, r.ExpiresAt, r.SessionID, until)
 	if err != nil {
 		return fmt.Errorf("postgres: finish an idempotency record: %w", err)
 	}

@@ -25,6 +25,7 @@ import (
 
 	"latere.ai/x/topos/authorizer"
 	"latere.ai/x/topos/internal/auth"
+	"latere.ai/x/topos/internal/store"
 	"latere.ai/x/topos/manifest"
 	"latere.ai/x/topos/session"
 )
@@ -673,6 +674,51 @@ func TestIdempotencyKey(t *testing.T) {
 		t.Fatalf("bob's key k1 is bob's: %d %s", a.status, a.body)
 	} else if a.decode(t, &s); s.Agent.ID != theirs.Status.ID || s.Initiator.Subject != bob {
 		t.Fatalf("bob's session %+v", s)
+	}
+}
+
+// unfinished is an object store that keeps no answer while down is set, as
+// one whose server stopped before it wrote the answer.
+type unfinished struct {
+	store.Store
+	down bool
+}
+
+func (u *unfinished) Finish(ctx context.Context, r store.Idempotency, until time.Time) error {
+	if u.down {
+		return errors.New("the server stopped")
+	}
+	return u.Store.Finish(ctx, r, until)
+}
+
+// TestAKeyWhoseRequestDiedIsFreedSoon: a key whose first request was never
+// answered is held for IdempotencyReserve and then runs again, while an
+// answered one replays its answer for IdempotencyTTL.
+func TestAKeyWhoseRequestDiedIsFreedSoon(t *testing.T) {
+	u := &unfinished{down: true}
+	f := newTriggerFixture(t, func(o *Options) { u.Store, o.Objects = o.Objects, u })
+	f.apply("alice", "reviewer", "Review.")
+	post := func() answer {
+		return f.do(http.MethodPost, "/v1/sessions", "alice", `{"agent":"reviewer","message":"Once."}`, "Idempotency-Key", "k1")
+	}
+	post()
+	u.down = false
+	f.clock.Advance(IdempotencyReserve - time.Second)
+	if a := post(); a.code() != CodeConflict {
+		t.Fatalf("a repeat while the key is held: %d %s", a.status, a.body)
+	}
+	f.clock.Advance(time.Second)
+	again := post()
+	if again.status != http.StatusCreated || again.header.Get("Idempotent-Replayed") != "" {
+		t.Fatalf("a repeat after the reservation: %d %s", again.status, again.body)
+	}
+	f.clock.Advance(IdempotencyTTL - time.Second)
+	if a := post(); a.header.Get("Idempotent-Replayed") != "true" || string(a.body) != string(again.body) {
+		t.Fatalf("a repeat within the answer's time: %d %s", a.status, a.body)
+	}
+	f.clock.Advance(time.Second)
+	if a := post(); a.status != http.StatusCreated || a.header.Get("Idempotent-Replayed") != "" {
+		t.Fatalf("a repeat past the answer's time: %d %s", a.status, a.body)
 	}
 }
 

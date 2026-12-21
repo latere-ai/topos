@@ -50,6 +50,10 @@ const (
 	RequestsPerMin   = 600
 	IdempotencyTTL   = 24 * time.Hour
 	DefaultHeartbeat = 15 * time.Second
+	// IdempotencyReserve is how long a key is held for a request that has
+	// not been answered: longer than any takes, so a key whose request died
+	// with its server is free again soon.
+	IdempotencyReserve = 5 * time.Minute
 	// StreamsPerSubject is how many event streams one subject may hold
 	// open at once on one server.
 	StreamsPerSubject = 16
@@ -488,11 +492,11 @@ func (s *Server) idempotent(ctx context.Context, c *call) {
 		writeError(c.w, s.o.Log, err)
 		return
 	}
-	sum := sha256.Sum256(body)
+	sum, now := sha256.Sum256(body), s.o.Now()
 	rec := store.Idempotency{
 		Subject: c.caller.Subject, Key: c.r.Header.Get("Idempotency-Key"),
 		Route: c.rt.method + " " + c.r.URL.Path, BodyHash: hex.EncodeToString(sum[:]),
-		ExpiresAt: s.o.Now().Add(IdempotencyTTL),
+		ExpiresAt: now.Add(IdempotencyReserve),
 	}
 	// The record outlives a caller that hangs up mid-answer.
 	ctx = context.WithoutCancel(ctx)
@@ -529,7 +533,7 @@ func (s *Server) idempotent(ctx context.Context, c *call) {
 		return
 	}
 	rec.Status, rec.ContentType, rec.Body, rec.SessionID = rw.status, rw.Header().Get("Content-Type"), rw.body.Bytes(), c.about
-	if err := s.o.Objects.Finish(ctx, rec); err != nil {
+	if err := s.o.Objects.Finish(ctx, rec, now.Add(IdempotencyTTL)); err != nil {
 		s.o.Log.ErrorContext(ctx, "store an idempotent answer", "err", err)
 	}
 }
