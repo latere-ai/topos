@@ -32,7 +32,7 @@ committed: the commit log already holds that.
 - **A stream of an ended session closes when nothing is left to send.** A client that reconnected after the event that ended the session got keepalives forever, and used up one of its 16 streams. Asked for after the last event, the stream now answers `204 No Content`, which also stops a browser's `EventSource` from connecting again.
 - **A publish waits through a restart of the app host.** One read that failed while a build or a release was waited for told the person that the publish had failed, though the app went live a minute later. The wait now goes on, and gives up after ten failed reads in a row.
 - **A release that a newer one overtook is not reported as live.** When two sessions release the same app at nearly the same time, the one whose version never went live now says so.
-- **An agent is not deleted under a session that just started.** A delete looked for the agent's sessions and removed the agent a moment later, so a session created in between was left without it. The delete is now refused as it is for any agent that has sessions.
+- **Deleting an agent looks for its sessions again as it deletes.** The delete looked once, and removed the agent a moment later, so a session created between the two was left without its agent. Such a delete is now refused, as it is for any agent that has sessions.
 
 ## v0.72.1 - 2026-12-11
 
