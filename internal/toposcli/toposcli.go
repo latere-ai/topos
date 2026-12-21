@@ -949,8 +949,10 @@ type printer struct {
 	output string
 	mu     sync.Mutex
 	last   uint64
-	final  string
-	calls  []session.AgentToolUse
+	// said are the messages of the session's own thread that hold text,
+	// which the run's answer is read from.
+	said  []session.Event
+	calls []session.AgentToolUse
 }
 
 // next is the first sequence the printer has not printed.
@@ -976,18 +978,8 @@ func (p *printer) event(e session.Event) {
 	}
 	switch e.Type {
 	case session.TypeAgentMessage:
-		var m session.AgentMessage
-		if e.Decode(&m) != nil {
-			return
-		}
-		var text []string
-		for _, b := range m.Message.Blocks {
-			if b.Type == ir.BlockText && b.Text != "" {
-				text = append(text, b.Text)
-			}
-		}
-		if len(text) > 0 {
-			p.final = strings.Join(text, "\n")
+		if session.FinalText([]session.Event{e}, "") != "" {
+			p.said = append(p.said, e)
 		}
 	case session.TypeAgentToolUse:
 		var u session.AgentToolUse
@@ -1037,13 +1029,13 @@ func (p *printer) finish(id string, o harness.Outcome, asked *session.Asked) {
 	}
 	switch p.output {
 	case "json":
-		b, err := json.Marshal(map[string]any{"session_id": id, "status": o.Status, "stop_reason": o.StopReason, "detail": o.Detail, "text": p.final, "pending": pending}, json.Deterministic(true), jsontext.AllowInvalidUTF8(true))
+		b, err := json.Marshal(map[string]any{"session_id": id, "status": o.Status, "stop_reason": o.StopReason, "detail": o.Detail, "text": session.FinalText(p.said, ""), "pending": pending}, json.Deterministic(true), jsontext.AllowInvalidUTF8(true))
 		if err == nil {
 			p.env.stdout.println(string(b))
 		}
 	case "text":
-		if p.final != "" {
-			p.env.stdout.println(p.final)
+		if text := session.FinalText(p.said, ""); text != "" {
+			p.env.stdout.println(text)
 		}
 		for _, id2 := range pending {
 			if asked != nil && id2 == asked.ToolUseID {

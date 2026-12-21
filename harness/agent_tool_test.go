@@ -490,3 +490,22 @@ func TestASubagentWithoutAModelFollowsItsCaller(t *testing.T) {
 		t.Fatalf("connected %v, want only the models the caller moved to", connected)
 	}
 }
+
+// TestAContinuedAnswerReachesItsCaller: a subagent whose answer goes on
+// past the output limit hands its caller every part of it.
+func TestAContinuedAnswerReachesItsCaller(t *testing.T) {
+	e := setup(t, func(c *Config) {
+		withReviewer(nil)(c)
+		c.Entry.MaxOutputTokens = OutputCap / 2
+	})
+	ctx := t.Context()
+	e.stub.Script(model, reply(ir.StopToolUse, spawnCall("toolu_s", `{"subagent":"reviewer","task":"Review."}`)), reply(ir.StopEndTurn, text("done")))
+	e.stub.Script(reviewerModel, reply(ir.StopMaxTokens, text("Findings 1 to 40, ")), reply(ir.StopEndTurn, text("and 41 to 45.")))
+	e.send(ctx, "Go.")
+	if out := e.turn(ctx); out.StopReason != session.StopEndTurn {
+		t.Fatalf("outcome %+v", out)
+	}
+	if rs := e.parentResults(t); len(rs) != 1 || !strings.HasPrefix(rs[0].Content[0].Text, "Findings 1 to 40, and 41 to 45.") {
+		t.Fatalf("results %+v", rs)
+	}
+}

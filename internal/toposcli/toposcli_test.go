@@ -137,6 +137,26 @@ func TestRunATurnInTheWorkingDirectory(t *testing.T) {
 	}
 }
 
+// TestARunPrintsTheWholeAnswer: an answer that goes on past the output
+// limit is printed with all its parts, in both outputs.
+func TestARunPrintsTheWholeAnswer(t *testing.T) {
+	cut := func(s string) luxstub.Reply {
+		r := reply(text(s))
+		r.Response.StopReason = ir.StopMaxTokens
+		return r
+	}
+	for _, output := range []string{"text", "json"} {
+		f := setup(t)
+		// The first cut is at the cap, and its request is sent again at
+		// the model's output limit.
+		f.stub.Script(model, cut("Findings 1 to"), cut("Findings 1 to 40, "), reply(text("and 41 to 45.")))
+		code, out, errOut := f.run("run", "--model", model, "--output", output, "Review it.")
+		if code != ExitOK || !strings.Contains(out, "Findings 1 to 40, and 41 to 45.") {
+			t.Fatalf("%s: exit %d, stdout %q, stderr %q", output, code, out, errOut)
+		}
+	}
+}
+
 type errUnexpected string
 
 func (e errUnexpected) Error() string { return string(e) }

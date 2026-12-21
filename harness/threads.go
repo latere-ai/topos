@@ -386,7 +386,7 @@ func (t *turn) answer(ctx context.Context) (tools.Result, error) {
 		stopped := prompts.Render(prompts.AdvisorStopped, prompts.Data{"Reason": string(out.StopReason), "Detail": out.Detail})
 		return tools.Text(tools.OutcomeError, stopped), nil
 	}
-	return tools.Text(tools.OutcomeOK, finalText(t.events(), t.thread)), nil
+	return tools.Text(tools.OutcomeOK, session.FinalText(t.events(), t.thread)), nil
 }
 
 // renderTranscript is a transcript as text for an advisor: who said
@@ -674,7 +674,7 @@ func (t *turn) message(ctx context.Context, callID, thread, content string, end 
 	if err != nil || !end {
 		return res, err
 	}
-	ended, err := t.event(session.TypeSubagentEnded, session.SubagentEnded{Reason: "completed", FinalText: finalText(t.events(), thread)})
+	ended, err := t.event(session.TypeSubagentEnded, session.SubagentEnded{Reason: "completed", FinalText: session.FinalText(t.events(), thread)})
 	if err != nil {
 		return tools.Result{}, err
 	}
@@ -745,7 +745,7 @@ func (t *turn) drive(ctx context.Context) (tools.Result, error) {
 	}
 	switch out.StopReason {
 	case session.StopEndTurn:
-		text := finalText(t.events(), t.thread)
+		text := session.FinalText(t.events(), t.thread)
 		return t.warnRefused(tools.Text(tools.OutcomeOK, idle(text, t.thread))), nil
 	case session.StopToolConfirmation, session.StopToolResult:
 		return tools.Result{}, &errPause{reason: out.StopReason}
@@ -783,27 +783,6 @@ func (t *turn) ended(id string) bool {
 	return slices.ContainsFunc(t.events(), func(e session.Event) bool {
 		return e.Type == session.TypeSubagentEnded && e.Subagent == id
 	})
-}
-
-// finalText is the text of a thread's latest agent.message.
-func finalText(evs []session.Event, thread string) string {
-	for _, e := range slices.Backward(evs) {
-		if e.Type != session.TypeAgentMessage || e.Subagent != thread || e.Redacted() {
-			continue
-		}
-		var p session.AgentMessage
-		if e.Decode(&p) != nil {
-			return ""
-		}
-		var parts []string
-		for _, b := range p.Message.Blocks {
-			if b.Type == ir.BlockText && strings.TrimSpace(b.Text) != "" {
-				parts = append(parts, b.Text)
-			}
-		}
-		return strings.Join(parts, "\n")
-	}
-	return ""
 }
 
 // resumeThread settles an open spawn or message call on resume: the
@@ -892,7 +871,7 @@ func settled(evs []session.Event, thread string, driven uint64) (bool, string) {
 				return false, ""
 			}
 		}
-		return true, finalText(evs, thread)
+		return true, session.FinalText(evs, thread)
 	}
 	return false, ""
 }
