@@ -377,15 +377,11 @@ func (h *Host) stageBackground(ctx context.Context, r machine.ExecRequest) (mach
 	if h.released {
 		return machine.ExecResult{}, machine.ErrReleased
 	}
-	jobs := filepath.Join(h.spill, "jobs")
-	if err := os.MkdirAll(jobs, 0o700); err != nil {
-		return machine.ExecResult{}, fmt.Errorf("machine: create the job directory: %w", err)
-	}
-	log, err := os.CreateTemp(jobs, "job-*.log")
+	log, err := h.jobLog()
 	if err != nil {
-		return machine.ExecResult{}, fmt.Errorf("machine: create the job log: %w", err)
+		return machine.ExecResult{}, err
 	}
-	args, remove, err := machine.ShellArgs(jobs, r.Command)
+	args, remove, err := machine.ShellArgs(filepath.Dir(log.Name()), r.Command)
 	if err != nil {
 		return machine.ExecResult{}, errors.Join(err, log.Close())
 	}
