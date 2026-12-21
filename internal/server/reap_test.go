@@ -5,9 +5,11 @@ package server
 
 import (
 	"errors"
+	"net/http"
 	"testing"
 	"time"
 
+	"latere.ai/x/topos/internal/store"
 	"latere.ai/x/topos/session"
 	"latere.ai/x/topos/session/storetest"
 )
@@ -67,5 +69,33 @@ func TestReaperExpiresAndDeletes(t *testing.T) {
 		if _, err := f.sessions.Get(ctx, s.ID); err != nil {
 			t.Fatalf("%s was deleted: %v", s.ID, err)
 		}
+	}
+}
+
+// TestTheReaperRemovesExpiredAnswers: the answer an idempotency key keeps,
+// which holds the message it answered, is gone at the first pass after it
+// expired, and kept until then.
+func TestTheReaperRemovesExpiredAnswers(t *testing.T) {
+	f := newTriggerFixture(t)
+	s := f.create("alice", "reviewer")
+	body := `{"type":"user.message","payload":{"content":[{"type":"text","text":"Between us."}]}}`
+	if a := f.do(http.MethodPost, "/v1/sessions/"+s.ID+"/events", "alice", body, "Idempotency-Key", "k1"); a.status != http.StatusOK {
+		t.Fatalf("send: %d %s", a.status, a.body)
+	}
+	// A finish of the key tells a record that is held from none.
+	held := func() bool {
+		t.Helper()
+		if err := f.api.Reap(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		return !errors.Is(f.objects.Finish(t.Context(), store.Idempotency{Subject: alice, Key: "k1"}), store.ErrNotFound)
+	}
+	f.clock.Advance(IdempotencyTTL - time.Minute)
+	if !held() {
+		t.Fatal("the reaper removed an answer a repeat still reads")
+	}
+	f.clock.Advance(time.Minute)
+	if held() {
+		t.Fatal("an expired answer outlived the reaper's pass")
 	}
 }

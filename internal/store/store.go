@@ -147,6 +147,10 @@ type Idempotencies interface {
 	// was replaced by another reservation is left as it is and Abandon
 	// succeeds.
 	Abandon(ctx context.Context, r Idempotency) error
+	// PruneIdempotency removes every record that expired by now, answered
+	// or not. A record holds its answer, which may be a person's message,
+	// so none is kept past the time a repeat reads it.
+	PruneIdempotency(ctx context.Context, now time.Time) error
 }
 
 // Store is every object store toposd needs beside session.Store.

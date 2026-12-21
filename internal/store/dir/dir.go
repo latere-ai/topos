@@ -469,6 +469,47 @@ func (s *Store) Abandon(_ context.Context, r store.Idempotency) error {
 	return syncDir(filepath.Join(s.root, kindIdempotency))
 }
 
+func (s *Store) PruneIdempotency(_ context.Context, now time.Time) error {
+	return s.removeIdempotency(func(f idempotencyFile) bool { return !now.Before(f.ExpiresAt) })
+}
+
+// removeIdempotency removes the records gone reports. A file that does not
+// read is left, and its error returned once the others are done.
+func (s *Store) removeIdempotency(gone func(idempotencyFile) bool) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	dir := filepath.Join(s.root, kindIdempotency)
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return fmt.Errorf("dir: list idempotency records: %w", err)
+	}
+	var errs []error
+	removed := false
+	for _, e := range entries {
+		if !strings.HasSuffix(e.Name(), ".json") {
+			continue
+		}
+		path := filepath.Join(dir, e.Name())
+		var f idempotencyFile
+		if err := readJSON(path, &f); err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		if !gone(f) {
+			continue
+		}
+		if err := os.Remove(path); err != nil {
+			errs = append(errs, fmt.Errorf("dir: remove an idempotency record: %w", err))
+			continue
+		}
+		removed = true
+	}
+	if removed {
+		errs = append(errs, syncDir(dir))
+	}
+	return errors.Join(errs...)
+}
+
 // readIdempotency reads the record of (subject, key) and reports whether
 // there is one. A file that holds another pair is ErrCorrupt.
 func (s *Store) readIdempotency(subject, key string) (store.Idempotency, bool, error) {

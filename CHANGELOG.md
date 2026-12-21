@@ -14,6 +14,7 @@ committed: the commit log already holds that.
 
 - **A remote runner keeps its session through a database error.** A renewal of a runner's lease that failed for a passing reason ended the runner's claim, while the store went on holding the session, so no runner could take it until `toposd` restarted. The claim now stands and the runner renews it again.
 - **A turn survives a database restart.** One failed renewal of a session's lease in Postgres ended the renewing for good, so every turn running at that moment was cut within a minute, and another replica could take its session. A failed renewal is logged and tried again.
+- **Answers kept for an `Idempotency-Key` are deleted when they expire.** Such an answer can hold the message it answered, and stayed in the store after its 24 hours. The reaper now removes expired ones every ten minutes; the first pass after an upgrade removes every old one, in batches.
 
 ## v0.72.1 - 2026-12-11
 

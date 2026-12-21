@@ -40,8 +40,9 @@ var AgentTable = statemachine.Must(statemachine.New("Agent", []AgentState{AgentA
 type IdempotencyState string
 
 // The states of a record, as idempotency_keys.done holds the first two.
-// Removed is not a stored value: abandoning a record removes the row, and a
-// reservation that expired is replaced by a new record that starts again.
+// Removed is not a stored value: abandoning a record removes the row, a
+// reservation that expired is replaced by a new record that starts again, and
+// an expired record is pruned.
 const (
 	IdempotencyReserved IdempotencyState = "reserved"
 	IdempotencyDone     IdempotencyState = "done"
@@ -54,7 +55,7 @@ const (
 // stored is never overwritten, and a reservation that was replaced after it
 // expired no longer exists for its holder, which is a step from removed.
 // Abandon removes a record in either state, but only the reservation its
-// holder took.
+// holder took; PruneIdempotency removes one in either state once it expired.
 var IdempotencyTable = statemachine.Must(statemachine.New("Idempotency", []IdempotencyState{IdempotencyReserved}, map[IdempotencyState][]IdempotencyState{
 	IdempotencyReserved: {IdempotencyDone, IdempotencyRemoved},
 	IdempotencyDone:     {IdempotencyRemoved},

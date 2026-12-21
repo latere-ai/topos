@@ -411,6 +411,37 @@ func TestACorruptIdempotencyRecordIsRefused(t *testing.T) {
 	}
 }
 
+// TestAPrunePassesOverARecordThatDoesNotRead: a prune removes every other
+// expired record, leaves a file that is no record alone, and returns what
+// it could not read.
+func TestAPrunePassesOverARecordThatDoesNotRead(t *testing.T) {
+	st := open(t, t.TempDir(), nil)
+	now := time.Now()
+	r := store.Idempotency{Subject: "alice", Key: "k", ExpiresAt: now.Add(time.Hour)}
+	if _, _, err := st.Begin(t.Context(), r); err != nil {
+		t.Fatal(err)
+	}
+	torn := st.idempotencyPath("alice", "torn")
+	if err := os.WriteFile(torn, []byte("{"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	other := filepath.Join(filepath.Dir(torn), "notes.txt")
+	if err := os.WriteFile(other, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.PruneIdempotency(t.Context(), now.Add(time.Hour)); !errors.Is(err, session.ErrCorrupt) {
+		t.Fatalf("a prune beside a record that does not decode: %v", err)
+	}
+	if _, err := os.Stat(st.idempotencyPath("alice", "k")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("the expired record after the prune: %v", err)
+	}
+	for _, p := range []string{torn, other} {
+		if _, err := os.Stat(p); err != nil {
+			t.Fatalf("a prune removed %s: %v", filepath.Base(p), err)
+		}
+	}
+}
+
 func TestIdempotencyFilesAreNamedByTheirPair(t *testing.T) {
 	st := open(t, t.TempDir(), nil)
 	if st.idempotencyPath("ab", "c") == st.idempotencyPath("a", "bc") {

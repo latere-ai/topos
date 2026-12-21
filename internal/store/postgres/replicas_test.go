@@ -153,3 +153,38 @@ func TestMigrationsAtStart(t *testing.T) {
 		t.Fatalf("refused for another reason: %v", err)
 	}
 }
+
+// TestAPruneRemovesEveryBatch: more expired records than one statement
+// removes are all removed, by two replicas that prune at once, and the
+// records that have not expired stay.
+func TestAPruneRemovesEveryBatch(t *testing.T) {
+	rs := replicas(t, Options{})
+	ctx := t.Context()
+	now := time.Now()
+	insert := func(prefix string, n int, at time.Time) {
+		t.Helper()
+		if _, err := rs[0].pool.Exec(ctx, `INSERT INTO idempotency_keys (subject, key, route, body_hash, done, body, expires_at)
+			SELECT 'alice', $1 || n, 'POST /v1/sessions', 'h', true, 'x', $3 FROM generate_series(1, $2::int) AS n`, prefix, n, at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	insert("gone", 2*pruneBatch+1, now)
+	insert("kept", 3, now.Add(time.Hour))
+	for i, err := range race(2, rs, func(_ int, st *Store) error { return st.PruneIdempotency(ctx, now) }) {
+		if err != nil {
+			t.Fatalf("prune %d: %v", i, err)
+		}
+	}
+	// A replica passes over the rows the other holds, so one more pass
+	// finds what neither took.
+	if err := rs[0].PruneIdempotency(ctx, now); err != nil {
+		t.Fatal(err)
+	}
+	var left int
+	if err := rs[0].pool.QueryRow(ctx, `SELECT count(*) FROM idempotency_keys`).Scan(&left); err != nil {
+		t.Fatal(err)
+	}
+	if left != 3 {
+		t.Fatalf("%d records after the prune, want the 3 that have not expired", left)
+	}
+}

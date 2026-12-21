@@ -60,6 +60,7 @@ func Run(t *testing.T, f Factory) {
 	t.Run("lookup", func(t *testing.T) { lookup(t, f) })
 	t.Run("idempotency", func(t *testing.T) { idempotency(t, f) })
 	t.Run("idempotency replaced reservation", func(t *testing.T) { idempotencyReplaced(t, f) })
+	t.Run("idempotency prune", func(t *testing.T) { idempotencyPrune(t, f) })
 	t.Run("triggers", func(t *testing.T) { triggers(t, f) })
 	t.Run("trigger schedules", func(t *testing.T) { triggerSchedules(t, f) })
 	t.Run("trigger leases", func(t *testing.T) { triggerLeases(t, f) })
@@ -534,6 +535,48 @@ func idempotency(t *testing.T, f Factory) {
 	}
 	if err := st.Finish(t.Context(), store.Idempotency{Subject: "carol", Key: "none"}); !errors.Is(err, store.ErrNotFound) {
 		t.Fatalf("finishing a record never begun: %v", err)
+	}
+}
+
+// idempotencyPrune: a prune removes the records that expired, answered or
+// not, and keeps the ones a repeat still reads.
+func idempotencyPrune(t *testing.T, f Factory) {
+	ctx := t.Context()
+	clock := NewClock()
+	st := f(t, clock.Now)
+	begin := func(key string, ttl time.Duration) store.Idempotency {
+		t.Helper()
+		r := store.Idempotency{Subject: "alice", Key: key, Route: "POST /v1/sessions", BodyHash: "h", ExpiresAt: clock.Now().Add(ttl)}
+		if _, fresh, err := st.Begin(ctx, r); err != nil || !fresh {
+			t.Fatalf("Begin %s: %v, %v", key, fresh, err)
+		}
+		return r
+	}
+	finish := func(r store.Idempotency) {
+		t.Helper()
+		r.Status, r.ContentType, r.Body = 201, "application/json", []byte(`{"id":"ses_1"}`)
+		if err := st.Finish(ctx, r); err != nil {
+			t.Fatal(err)
+		}
+	}
+	answered, unanswered, kept := begin("answered", time.Hour), begin("unanswered", time.Hour), begin("kept", 2*time.Hour)
+	finish(answered)
+	finish(kept)
+	clock.Advance(time.Hour)
+	if err := st.PruneIdempotency(ctx, clock.Now()); err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range []store.Idempotency{answered, unanswered} {
+		if err := st.Finish(ctx, r); !errors.Is(err, store.ErrNotFound) {
+			t.Fatalf("the expired record %s after a prune: %v", r.Key, err)
+		}
+	}
+	held, fresh, err := st.Begin(ctx, kept)
+	if err != nil || fresh || !held.Done || string(held.Body) != `{"id":"ses_1"}` {
+		t.Fatalf("a record that has not expired after a prune: %+v, %v, %v", held, fresh, err)
+	}
+	if err := st.PruneIdempotency(ctx, clock.Now()); err != nil {
+		t.Fatalf("a prune with nothing to remove: %v", err)
 	}
 }
 

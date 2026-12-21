@@ -341,4 +341,24 @@ func (s *Store) abandon(ctx context.Context, r store.Idempotency) (bool, error) 
 	return tag.RowsAffected() == 1, nil
 }
 
+// pruneBatch is how many expired idempotency records one statement
+// removes, so a prune of many holds no lock for long.
+const pruneBatch = 1000
+
+// PruneIdempotency removes the expired records a batch at a time. A record
+// another replica prunes, or a request replaces, at that moment is passed
+// over.
+func (s *Store) PruneIdempotency(ctx context.Context, now time.Time) error {
+	for {
+		tag, err := s.pool.Exec(ctx, `DELETE FROM idempotency_keys WHERE ctid = ANY(ARRAY(
+			SELECT ctid FROM idempotency_keys WHERE expires_at <= $1 LIMIT $2 FOR UPDATE SKIP LOCKED))`, now.UTC(), pruneBatch)
+		if err != nil {
+			return fmt.Errorf("postgres: prune the expired idempotency records: %w", err)
+		}
+		if tag.RowsAffected() < pruneBatch {
+			return nil
+		}
+	}
+}
+
 var _ store.Store = (*Store)(nil)

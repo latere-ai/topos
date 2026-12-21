@@ -8,6 +8,7 @@ import (
 	"context"
 	"encoding/base64"
 	"fmt"
+	"maps"
 	"slices"
 	"strconv"
 	"sync"
@@ -213,6 +214,13 @@ func (m *Memory) Abandon(_ context.Context, r Idempotency) error {
 	if held, ok := m.idem[k]; ok && held.ExpiresAt.Equal(r.ExpiresAt) {
 		delete(m.idem, k)
 	}
+	return nil
+}
+
+func (m *Memory) PruneIdempotency(_ context.Context, now time.Time) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	maps.DeleteFunc(m.idem, func(_ [2]string, r Idempotency) bool { return !now.Before(r.ExpiresAt) })
 	return nil
 }
 
