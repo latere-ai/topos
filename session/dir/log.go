@@ -195,7 +195,13 @@ func boundary(b []byte) (int, uint64, bool) {
 	return 0, 0, false
 }
 
-// appendBatch writes a batch in one write and syncs it.
+// errTorn is an append that failed and left bytes of its batch in the
+// events file.
+var errTorn = errors.New("dir: the events file holds a batch that was not acknowledged")
+
+// appendBatch writes a batch in one write and syncs it. A batch that
+// fails is taken out of the file again, so the next one follows the last
+// that was acknowledged; the error is errTorn too when it stays.
 func appendBatch(path string, events []session.Event) error {
 	b, err := encodeBatch(events)
 	if err != nil {
@@ -205,12 +211,22 @@ func appendBatch(path string, events []session.Event) error {
 	if err != nil {
 		return fmt.Errorf("dir: open events: %w", err)
 	}
+	fi, err := f.Stat()
+	if err != nil {
+		return errors.Join(fmt.Errorf("dir: stat events: %w", err), f.Close())
+	}
+	undo := func(err error) error {
+		if terr := f.Truncate(fi.Size()); terr != nil {
+			err = errors.Join(err, errTorn, terr)
+		}
+		return errors.Join(err, f.Close())
+	}
 	if _, err := f.Write(b); err != nil {
-		return errors.Join(fmt.Errorf("dir: write events: %w", err), f.Close())
+		return undo(fmt.Errorf("dir: write events: %w", err))
 	}
 	hook("events.written")
 	if err := fsync(f); err != nil {
-		return errors.Join(fmt.Errorf("dir: sync events: %w", err), f.Close())
+		return undo(fmt.Errorf("dir: sync events: %w", err))
 	}
 	hook("events.synced")
 	if err := f.Close(); err != nil {

@@ -714,12 +714,18 @@ func readHolder(f *os.File) session.Holder {
 
 // locked runs fn with the session's header under the lock: this
 // process's lease when it holds one, otherwise the lock taken for the
-// call, with the log recovered first.
+// call, with the log recovered first. A lease whose append left bytes in
+// the log (errTorn) is given up, so whoever writes next recovers the log
+// before it does.
 func (s *Store) locked(id string, st *state, fn func(hdr *session.Session) error) (err error) {
 	st.mu.Lock()
 	defer st.mu.Unlock()
 	if st.lease != nil {
-		return fn(&st.lease.hdr)
+		err := fn(&st.lease.hdr)
+		if errors.Is(err, errTorn) {
+			err = errors.Join(err, st.lease.end())
+		}
+		return err
 	}
 	f, err := s.lockFile(id)
 	if err != nil {
@@ -872,6 +878,11 @@ func (l *lease) Renew(ctx context.Context) error {
 func (l *lease) Release() error {
 	l.st.mu.Lock()
 	defer l.st.mu.Unlock()
+	return l.end()
+}
+
+// end gives the lock back, once, with the session's mutex held.
+func (l *lease) end() error {
 	if l.done {
 		return nil
 	}

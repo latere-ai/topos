@@ -11,6 +11,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -351,6 +352,81 @@ func TestEveryFailedSyncIsReturned(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// TestAnAppendAfterAFailedOneKeepsTheLogReadable: a batch whose sync
+// failed is not in the log, so the next batch under the same lease takes
+// its place. When the batch cannot be taken out again, the lease is given
+// up, and the next writer recovers the log first.
+func TestAnAppendAfterAFailedOneKeepsTheLogReadable(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		stay bool
+		want []string
+	}{
+		{"taken out", false, []string{"one", "three"}},
+		{"left behind", true, []string{"one", "two", "three"}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			ctx := t.Context()
+			st := open(ctx, t, t.TempDir())
+			s := newSession(ctx, t, st)
+			l, err := st.Acquire(ctx, s.ID, session.Holder{Runner: "r"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			last := appendBatchOf(ctx, t, st, s.ID, 0, storetest.Message(t, "one", t0))
+			fsync = func(f *os.File) error {
+				err := errors.New("sync: input/output error")
+				if c.stay {
+					// The file cannot be truncated once it is closed.
+					err = errors.Join(err, f.Close())
+				}
+				return err
+			}
+			t.Cleanup(func() { fsync = func(f *os.File) error { return f.Sync() } })
+			evs := []session.Event{storetest.Message(t, "two", t0)}
+			session.Stamp(s.ID, last, evs)
+			if _, err := st.Append(ctx, s.ID, last, evs); err == nil {
+				t.Fatal("the append was acknowledged over a failed sync")
+			}
+			fsync = func(f *os.File) error { return f.Sync() }
+			select {
+			case <-l.Lost():
+				if !c.stay {
+					t.Fatal("the lease was given up")
+				}
+				// The batch is whole, so the next writer adopts it.
+				last++
+			default:
+				if c.stay {
+					t.Fatal("the lease is still held")
+				}
+			}
+			appendBatchOf(ctx, t, st, s.ID, last, storetest.Message(t, "three", t0))
+			if err := l.Release(); err != nil {
+				t.Fatal(err)
+			}
+			again, err := st.Acquire(ctx, s.ID, session.Holder{Runner: "r2"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := again.Release(); err != nil {
+				t.Fatal(err)
+			}
+			var got []string
+			for _, e := range mustEvents(ctx, t, st, s.ID) {
+				var m session.UserMessage
+				if err := e.Decode(&m); err != nil {
+					t.Fatal(err)
+				}
+				got = append(got, m.Content[0].Text)
+			}
+			if !slices.Equal(got, c.want) {
+				t.Fatalf("the log holds %q, want %q", got, c.want)
+			}
+		})
 	}
 }
 
