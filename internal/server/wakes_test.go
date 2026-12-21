@@ -347,6 +347,48 @@ func TestAReplacedHeldWakeSendsNoStaleNote(t *testing.T) {
 	}
 }
 
+// TestARefusedSetKeepsTheHeldWake: a set that would replace a held wake and
+// is refused, or that the authorizer does not answer, leaves it stored, and
+// its note is sent once the session no longer waits.
+func TestARefusedSetKeepsTheHeldWake(t *testing.T) {
+	w := newWaking(t)
+	first := w.set("toolu_w1", w.clock.Now().Add(time.Hour), 1)
+	w.runnerAppends(w.sess.ID,
+		w.event(session.TypeAgentToolUse, session.AgentToolUse{ToolUseID: "toolu_d", Name: "deploy", Input: []byte(`{}`), Verdict: "ask", Reason: "held"}),
+		w.status(session.StatusIdle, session.StopToolConfirmation))
+	w.clock.Advance(time.Hour)
+	w.tick()
+	n := len(w.messages(w.sess.ID))
+	w.runnerAppends(w.sess.ID, w.status(session.StatusRunning, ""))
+	next := w.authz.answer
+	set := func(id string, in time.Duration) error {
+		_, err := w.api.SessionTriggers(w.sess.ID).SetWake(t.Context(), runner.Wake{ToolUseID: id, At: w.clock.Now().Add(in), Title: "Later", Note: "n"})
+		return err
+	}
+	w.authz.answer = func(req authz.Request) (authz.Decision, error) {
+		if req.Action == authorizer.ActionTriggerCreate || req.Action == authorizer.ActionTriggerUpdate {
+			return authz.Decision{}, errors.New("the authorizer is down")
+		}
+		return next(req)
+	}
+	if err := set("toolu_w2", 2*time.Hour); err == nil {
+		t.Fatal("a set the authorizer did not answer passed")
+	}
+	w.authz.answer = next
+	if err := set("toolu_w3", trigger.MinWakeDelay-time.Minute); err == nil {
+		t.Fatal("a set under the least delay passed")
+	}
+	if kept, err := w.objects.Trigger(t.Context(), first.ID); err != nil || kept.Counts.Held != 1 {
+		t.Fatalf("the held wake after the refused sets: %+v, %v", kept.Counts, err)
+	}
+	w.runnerAppends(w.sess.ID, w.status(session.StatusIdle, session.StopEndTurn))
+	w.tick()
+	msgs := w.messages(w.sess.ID)
+	if len(msgs) != n+1 || msgs[n].Wake == nil || msgs[n].Wake.TriggerID != first.ID {
+		t.Fatalf("the messages after the refused sets are %+v, want the held note", msgs[n:])
+	}
+}
+
 // TestARefusedWakeLeavesItsSession: a wake whose message the authorizer
 // refuses for a limit that resets, as a spent proactive pool does, waits:
 // its trigger and the session's wake are kept, and it is sent once the

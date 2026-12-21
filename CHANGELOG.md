@@ -23,6 +23,7 @@ committed: the commit log already holds that.
 - **An `Idempotency-Key` whose request was cut short is free again after 5 minutes.** When the server stopped before it answered, every repeat with that key was refused as `conflict` for 24 hours. A repeat now runs the request again once the 5 minutes have passed.
 - **A request with an `Idempotency-Key` is done once, though its caller hangs up.** A client that timed out while its session was being created, and sent the request again with the same key, got a second session with the same message. The request now runs to its end, for up to 5 minutes, and the repeat reads its answer.
 - **Releasing the hold on your triggers fires nothing you missed.** A schedule could fire for a time that passed while it was held, when the release met the minute loop or failed midway. The hold now ends once every schedule starts from the release, and a release that fails leaves the triggers held.
+- **A refused wake keeps the one it would have replaced.** When an agent set a new wake while an earlier one was held for the person, and the new one was refused, the held wake was lost too. It now stays and is sent.
 
 ## v0.72.1 - 2026-12-11
 
