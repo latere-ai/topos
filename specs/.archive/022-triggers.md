@@ -163,7 +163,9 @@ One pipeline serves both kinds of firing:
    producer that retries, one firing acts once. A firing whose outcome
    is `failed` is the exception: a redelivery of it runs again under
    its first id, and so does one a stopped replica claimed and never
-   recorded.
+   recorded, unless a session's log already holds the message of its id:
+   that one is recorded as it acted, and sends nothing again. A replica
+   that is told to stop finishes and records the firing it is at.
 3. **Skip.** A suspended trigger fires nothing and records nothing. A
    firing more than `maxAge` late, after the event's `time` or after
    its scheduled time, is `skipped_late`, never run late.

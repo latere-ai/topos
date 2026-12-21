@@ -127,6 +127,10 @@ type Firing struct {
 	// only because its refusal waits for its limit to reset. No store
 	// keeps it.
 	RetakeRefused bool
+	// Unrecorded is set by ClaimFiring on a firing claimed before and never
+	// recorded: whoever claimed it stopped before the record, and may have
+	// sent its message or started its session. No store keeps it.
+	Unrecorded bool
 }
 
 // Waits reports whether a refused firing waits for the limit that
@@ -300,7 +304,7 @@ type Triggers interface {
 	// count a failed or skipped_budget one added is taken back. Any other stored
 	// firing is returned with false. A caller claims under the trigger's
 	// lease, so an unrecorded firing it finds is one a replica that
-	// stopped left.
+	// stopped left, and is returned with Unrecorded set.
 	ClaimFiring(ctx context.Context, f Firing) (Firing, bool, error)
 	// RecordFiring moves a claimed firing whose stored outcome is from to
 	// f's outcome, reason, key, session and Open, and the trigger's

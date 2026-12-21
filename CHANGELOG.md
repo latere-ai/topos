@@ -17,6 +17,7 @@ committed: the commit log already holds that.
 - **Answers kept for an `Idempotency-Key` are deleted when they expire.** Such an answer can hold the message it answered, and stayed in the store after its 24 hours. The reaper now removes expired ones every ten minutes; the first pass after an upgrade removes every old one, in batches.
 - **Deleting a session deletes the answers kept of it.** An answer kept for an `Idempotency-Key` can hold a message of the session. It now goes with the session, at a delete and at the end of its retention, so the key is free again. Answers written before this release go when they expire.
 - **A held wake is sent after a passing failure.** A wake or a trigger's message held while its session waited for a person was dropped when its one send failed, such as when the authorizer did not answer. It now stays held and is sent at the next minute, for the trigger's `maxAge` after the first failure.
+- **A trigger's message is sent once across a restart.** When `toposd` stopped, or its database failed, between sending a wake's or a trigger's message and recording it, the next pass sent the message again, or started a second session. `toposd` now finishes the firing it is at before it stops, and a firing whose message is already in a session's log is recorded and not sent again.
 
 ## v0.72.1 - 2026-12-11
 

@@ -637,6 +637,13 @@ func (f *faultyTriggers) RecordFiring(ctx context.Context, fr store.Firing, from
 	return f.Memory.RecordFiring(ctx, fr, from)
 }
 
+func (f *faultyTriggers) SpendFiring(ctx context.Context, fr store.Firing, from string) error {
+	if err := f.err("RecordFiring"); err != nil {
+		return err
+	}
+	return f.Memory.SpendFiring(ctx, fr, from)
+}
+
 func (f *faultyTriggers) CountFiltered(ctx context.Context, id string) error {
 	if err := f.err("CountFiltered"); err != nil {
 		return err
@@ -773,6 +780,203 @@ func TestAStoreThatFailsFailsTheFiring(t *testing.T) {
 				t.Fatalf("no call returned the store's error: %v", errs)
 			}
 		})
+	}
+}
+
+// told is how many messages the logs of every session hold of each firing.
+func (r *rig) told() map[string]int {
+	r.t.Helper()
+	ss, _, err := r.sessions.List(r.t.Context(), session.ListOptions{})
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	n := map[string]int{}
+	for _, s := range ss {
+		evs, err := r.sessions.Events(r.t.Context(), s.ID, 1, 0)
+		if err != nil {
+			r.t.Fatal(err)
+		}
+		for _, e := range evs {
+			var m session.UserMessage
+			if e.Type == session.TypeUserMessage && e.Decode(&m) == nil {
+				n[m.FiringID]++
+			}
+		}
+	}
+	return n
+}
+
+// TestAFiringActsOnceThoughItsRecordFailed: a firing that sent its message
+// or started its session, and whose record then failed, is recorded as it
+// acted when it is taken again, and sends and starts nothing more: a wake's
+// and an event's message, a session started under either policy, late or
+// ended by then, a held message, and every scope of a firing that splits.
+func TestAFiringActsOnceThoughItsRecordFailed(t *testing.T) {
+	schedule := func(policy string) string {
+		return `{"agent":"agent_01J9Z3Q4W8KX6T0M2V5N7R1B3C","timeZone":"UTC","schedule":"@daily","session":{"message":"Look.","policy":"` + policy + `"},"skipIfActive":false,"maxAge":"1h","suspend":false}`
+	}
+	due := func(r *rig, tr store.Trigger) { r.clock.Advance(tr.NextFireAt.Sub(r.clock.Now())) }
+	for name, c := range map[string]struct {
+		// set stores the trigger and brings it to its firing, and act fires it.
+		set func(r *rig) store.Trigger
+		act func(r *rig, tr store.Trigger) error
+		// between happens before the firing is taken again.
+		between func(r *rig)
+		want    []string
+		told    int
+	}{
+		"a wake": {
+			set: func(r *rig) store.Trigger {
+				w := r.putWake(r.open().ID, r.clock.Now().Add(time.Minute), "1h")
+				due(r, w)
+				return w
+			},
+			told: 1,
+		},
+		"a start under new": {
+			set:  func(r *rig) store.Trigger { tr := r.put("daily", schedule("new")); due(r, tr); return tr },
+			want: []string{store.OutcomeStarted}, told: 1,
+		},
+		"a start under continue, late and ended by then": {
+			set: func(r *rig) store.Trigger { tr := r.put("daily", schedule("continue")); due(r, tr); return tr },
+			between: func(r *rig) {
+				ss, _, err := r.sessions.List(r.t.Context(), session.ListOptions{})
+				if err != nil || len(ss) != 1 {
+					r.t.Fatalf("the started session: %d, %v", len(ss), err)
+				}
+				r.status(ss[0].ID, session.StatusEnded, session.StopCompleted)
+				r.clock.Advance(2 * time.Hour)
+			},
+			want: []string{store.OutcomeStarted}, told: 1,
+		},
+		"an event's message": {
+			set: func(r *rig) store.Trigger {
+				tr := r.put("triage", eventContinue)
+				r.fire(tr, r.env("1", "o/r#1"), store.OutcomeStarted)
+				return tr
+			},
+			act: func(r *rig, tr store.Trigger) error {
+				_, err := r.engine.Fire(r.t.Context(), tr, r.env("2", "o/r#1"), nil)
+				return err
+			},
+			want: []string{store.OutcomeStarted, store.OutcomeContinued}, told: 2,
+		},
+		"a held message": {
+			set: func(r *rig) store.Trigger {
+				tr := r.put("triage", eventContinue)
+				a := r.fire(tr, r.env("1", "o/r#1"), store.OutcomeStarted)
+				r.status(a.SessionID, session.StatusIdle, session.StopToolConfirmation)
+				r.fire(tr, r.env("2", "o/r#1"), store.OutcomeHeld)
+				r.status(a.SessionID, session.StatusIdle, session.StopEndTurn)
+				return tr
+			},
+			want: []string{store.OutcomeStarted, store.OutcomeContinued}, told: 2,
+		},
+		"every scope of a split": {
+			set: func(r *rig) store.Trigger {
+				tr := r.put("tidy", strings.Replace(splitting(""), `"skipIfActive":true`, `"skipIfActive":false`, 1))
+				r.actor.due = []DueRun{{Scope: "you"}, {Scope: "projects/prj_01JA4R"}}
+				due(r, tr)
+				return tr
+			},
+			want: []string{store.OutcomeStarted}, told: 1,
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := newRig(t)
+			tr := c.set(r)
+			faulty := &faultyTriggers{Memory: r.objects, fail: "RecordFiring"}
+			r.engine.o.Store = faulty
+			act := func() error { return r.engine.Tick(t.Context()) }
+			if c.act != nil {
+				act = func() error { return c.act(r, tr) }
+			}
+			if err := act(); !errors.Is(err, errDisk) {
+				t.Fatalf("the firing whose record fails: %v", err)
+			}
+			faulty.fail = ""
+			r.clock.Advance(time.Minute)
+			if c.between != nil {
+				c.between(r)
+			}
+			calls := r.actor.starts + r.actor.sends
+			if err := act(); err != nil {
+				t.Fatal(err)
+			}
+			if n := r.actor.starts + r.actor.sends; n != calls {
+				t.Errorf("the firing taken again acted %d more times", n-calls)
+			}
+			told := r.told()
+			if len(told) != c.told {
+				t.Errorf("the logs hold messages of %d firings, want %d", len(told), c.told)
+			}
+			for id, n := range told {
+				if want := max(len(r.actor.due), 1); n != want {
+					t.Errorf("the logs hold %d messages of firing %s, want %d", n, id, want)
+				}
+			}
+			if c.want == nil {
+				if _, ok := r.stored(tr.ID); ok || len(r.actor.spent) != 1 || r.actor.spent[0].Outcome != store.OutcomeContinued {
+					t.Errorf("the wake: stored %v, spent %+v", ok, r.actor.spent)
+				}
+				return
+			}
+			var got []string
+			for _, f := range r.firings(tr.ID) {
+				got = append(got, f.Outcome)
+				if f.SessionID == "" {
+					t.Errorf("the firing %s names no session", f.ID)
+				}
+			}
+			if !slices.Equal(got, c.want) {
+				t.Errorf("the firings are %v, want %v", got, c.want)
+			}
+		})
+	}
+}
+
+// stoppingActor ends the pass it acts in, as a stop signal does.
+type stoppingActor struct {
+	*fakeActor
+	stop context.CancelFunc
+}
+
+func (a *stoppingActor) Send(ctx context.Context, sd Send) error {
+	a.stop()
+	return errors.Join(ctx.Err(), a.fakeActor.Send(ctx, sd))
+}
+
+// stoppableTriggers refuses to record on a context that ended, as a
+// database does.
+type stoppableTriggers struct{ store.Triggers }
+
+func (s stoppableTriggers) SpendFiring(ctx context.Context, f store.Firing, from string) error {
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	return s.Triggers.SpendFiring(ctx, f, from)
+}
+
+// TestAStopFinishesTheFiringAtHand: a pass that is stopped while a firing
+// acts finishes and records that firing, and starts no other.
+func TestAStopFinishesTheFiringAtHand(t *testing.T) {
+	r := newRig(t)
+	for range 2 {
+		r.putWake(r.open().ID, r.clock.Now().Add(time.Minute), "1h")
+	}
+	r.clock.Advance(time.Minute)
+	ctx, stop := context.WithCancel(t.Context())
+	r.engine.o.Store, r.engine.o.Actor = stoppableTriggers{r.objects}, &stoppingActor{r.actor, stop}
+	if err := r.engine.Tick(ctx); !errors.Is(err, context.Canceled) {
+		t.Fatalf("a stopped pass: %v", err)
+	}
+	if len(r.actor.spent) != 1 || r.actor.spent[0].Outcome != store.OutcomeContinued || r.actor.sends != 1 {
+		t.Fatalf("the stopped pass sent %d messages and spent %+v, want one", r.actor.sends, r.actor.spent)
+	}
+	r.engine.o.Actor = r.actor
+	r.tick()
+	if told := r.told(); len(told) != 2 || r.actor.sends != 2 {
+		t.Fatalf("after the next pass: %d sends, %v", r.actor.sends, told)
 	}
 }
 

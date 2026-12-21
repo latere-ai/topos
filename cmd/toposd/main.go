@@ -202,15 +202,19 @@ func serve(ctx context.Context, args []string, getenv config.Getenv, stdout, std
 		stopRunners()
 		return fail(stderr, err)
 	}
+	// The loops below are waited for too, so a firing or a delete in
+	// progress is finished before the store closes.
+	var loops sync.WaitGroup
 	defer func() {
 		stopRunners()
 		<-runners
+		loops.Wait()
 	}()
 	// The reaper of spec 014 ends expired sessions and deletes the ones
 	// past their retention, and the minute loop of spec 022 fires the
 	// schedules due and sends the held firings, until the process stops.
-	go every(runCtx, server.ReapInterval, "reap sessions", api.Reap, log)
-	go every(runCtx, server.TickInterval, "fire triggers", api.Tick, log)
+	loops.Go(func() { every(runCtx, server.ReapInterval, "reap sessions", api.Reap, log) })
+	loops.Go(func() { every(runCtx, server.TickInterval, "fire triggers", api.Tick, log) })
 	// The identities a crash left archived and undisabled are caught up
 	// at start as well as on every reaper pass (spec 018).
 	go func() {

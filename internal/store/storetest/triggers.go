@@ -279,13 +279,13 @@ func triggerFirings(t *testing.T, f Factory) {
 	first := NewFiring(tr.ID, "github:1", store.OriginEvent, clock.Now())
 	first.Envelope = []byte(`{"id":"1","product":"github"}`)
 	got, fresh, err := st.ClaimFiring(ctx, first)
-	if err != nil || !fresh || got.ID != first.ID || got.Outcome != "" {
+	if err != nil || !fresh || got.ID != first.ID || got.Outcome != "" || got.Unrecorded {
 		t.Fatalf("a first claim: %+v, %v, %v", got, fresh, err)
 	}
-	// Unrecorded, a claim under the lease takes it again.
+	// Unrecorded, a claim under the lease takes it again, and says so.
 	retry := NewFiring(tr.ID, "github:1", store.OriginEvent, clock.Now())
 	retry.Envelope = first.Envelope
-	if got, fresh, err := st.ClaimFiring(ctx, retry); err != nil || !fresh || got.ID != first.ID {
+	if got, fresh, err := st.ClaimFiring(ctx, retry); err != nil || !fresh || got.ID != first.ID || !got.Unrecorded {
 		t.Fatalf("a claim of an unrecorded firing: %+v, %v, %v", got, fresh, err)
 	}
 	first.Outcome, first.Key, first.SessionID, first.Open = store.OutcomeStarted, "o/r#1", "ses_1", true
@@ -312,7 +312,7 @@ func triggerFirings(t *testing.T, f Factory) {
 		t.Fatalf("counts after a failure: %+v, %v", tt.Counts, err)
 	}
 	again, fresh, err := st.ClaimFiring(ctx, NewFiring(tr.ID, "github:2", store.OriginEvent, clock.Now()))
-	if err != nil || !fresh || again.ID != failed.ID || again.Outcome != "" || again.Reason != "" {
+	if err != nil || !fresh || again.ID != failed.ID || again.Outcome != "" || again.Reason != "" || again.Unrecorded {
 		t.Fatalf("a failed firing is taken again: %+v, %v, %v", again, fresh, err)
 	}
 	again.Outcome, again.SessionID = store.OutcomeContinued, "ses_1"

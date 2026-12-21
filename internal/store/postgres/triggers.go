@@ -330,6 +330,7 @@ func (s *Store) claimFiring(ctx context.Context, f store.Firing) (out store.Firi
 			return fmt.Errorf("postgres: take a firing of %s again: %w", f.TriggerID, err)
 		}
 		out, fresh = f, true
+		out.Unrecorded = !retaken
 		return nil
 	})
 	if err != nil {

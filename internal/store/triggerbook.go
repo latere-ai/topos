@@ -368,6 +368,7 @@ func (b *TriggerBook) ClaimFiring(_ context.Context, f Firing) (Firing, bool, er
 		return Firing{}, false, err
 	}
 	held, ok := b.firingsOf(f.TriggerID)[f.Dedupe]
+	unrecorded := ok && held.Outcome == ""
 	switch {
 	case !ok:
 		f.Outcome, f.Reason, f.SessionID, f.Open = "", "", "", false
@@ -389,12 +390,13 @@ func (b *TriggerBook) ClaimFiring(_ context.Context, f Firing) (Firing, bool, er
 		return held, false, nil
 	}
 	// The claim's own asks are no part of the firing kept.
-	f.Until, f.RetakeRefused = nil, false
+	f.Until, f.RetakeRefused, f.Unrecorded = nil, false, false
 	if err := b.saveFiring(f); err != nil {
 		return Firing{}, false, err
 	}
 	b.triggers[t.ID] = t
 	b.firingsOf(f.TriggerID)[f.Dedupe] = f
+	f.Unrecorded = unrecorded
 	return f, true, nil
 }
 

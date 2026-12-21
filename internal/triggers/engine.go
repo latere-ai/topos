@@ -296,7 +296,8 @@ func (e *Engine) Fire(ctx context.Context, t store.Trigger, env *trigger.Envelop
 // firing whose session no longer waits for a person is sent. A trigger
 // whose owner holds every trigger they own fires nothing and records
 // nothing, its next fire time kept for its release (spec 086). It tries
-// every trigger and returns what it could not do.
+// every trigger and returns what it could not do. Once ctx ends it starts
+// no other firing, finishes and records the one it is at, and returns.
 func (e *Engine) Tick(ctx context.Context) error {
 	now := e.o.Now().UTC()
 	var errs []error
@@ -311,6 +312,9 @@ func (e *Engine) Tick(ctx context.Context) error {
 	for _, t := range due {
 		if slices.Contains(owners, t.Owner) {
 			continue
+		}
+		if ctx.Err() != nil {
+			return errors.Join(append(errs, ctx.Err())...)
 		}
 		// A trigger deleted since the list, a one-shot another replica
 		// spent among them, has nothing left to fire.
@@ -342,6 +346,9 @@ func (e *Engine) Tick(ctx context.Context) error {
 		return err == nil && slices.Contains(owners, t.Owner)
 	})
 	for _, id := range ids {
+		if ctx.Err() != nil {
+			return errors.Join(append(errs, ctx.Err())...)
+		}
 		if err := e.locked(ctx, id, func() error { return e.sweep(ctx, id) }); err != nil && !errors.Is(err, store.ErrNotFound) {
 			errs = append(errs, fmt.Errorf("trigger %s: %w", id, err))
 		}
@@ -404,6 +411,9 @@ func (e *Engine) schedule(ctx context.Context, id string, now time.Time) error {
 	}
 	at := t.NextFireAt
 	for at != nil && !at.After(now) {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
 		// A one-shot's firing is its time, whenever it is tried, so a
 		// firing that waited is judged late by its time and takes its first
 		// firing again; a refused one it asks for again, since a one-shot
@@ -458,6 +468,85 @@ func spends(f store.Firing) bool {
 		return false
 	}
 	return !f.Waits()
+}
+
+// acted finds what an earlier try of firing f did when it stopped, or
+// failed to write, before its record: the session whose log holds the
+// firing's message. It answers the firing as that try would have recorded
+// it, continued, or started with its key mapped to the session, and true,
+// so the firing is not acted on twice. The message is looked for in the
+// trigger's target, or in the session its key names, and with neither at
+// the start of the trigger's newest sessions. A firing that splits by scope
+// is looked for by each scope instead (split).
+func (e *Engine) acted(ctx context.Context, t store.Trigger, spec v1.TriggerSpec, f store.Firing) (store.Firing, bool, error) {
+	if trigger.Split(spec) {
+		return f, false, nil
+	}
+	id := spec.Session.Target
+	if id == "" && trigger.Policy(spec) == v1.PolicyContinue {
+		var err error
+		if id, err = e.o.Store.TriggerSession(ctx, t.ID, f.Key); err != nil && !errors.Is(err, store.ErrNotFound) {
+			return store.Firing{}, false, err
+		}
+	}
+	ids, limit := []string{id}, 0
+	if id == "" {
+		ss, _, err := e.o.Sessions.List(ctx, session.ListOptions{Trigger: t.ID, Limit: pageSize})
+		if err != nil {
+			return store.Firing{}, false, err
+		}
+		ids, limit = nil, startEvents
+		for _, s := range ss {
+			ids = append(ids, s.ID)
+		}
+	}
+	for _, id := range ids {
+		sent, first, err := e.sent(ctx, id, f.ID, limit)
+		if err != nil {
+			return store.Firing{}, false, err
+		}
+		if !sent {
+			continue
+		}
+		f.Outcome, f.SessionID = store.OutcomeContinued, id
+		if first && spec.Session.Target == "" {
+			if err := e.o.Store.SetTriggerSession(ctx, t.ID, f.Key, id); err != nil {
+				return store.Firing{}, false, err
+			}
+			f.Outcome, f.Open = store.OutcomeStarted, true
+		}
+		return f, true, nil
+	}
+	return f, false, nil
+}
+
+// startEvents is how many events of a session's log hold the message it
+// was started with.
+const startEvents = 20
+
+// sent reports whether the log of session id holds the firing's message,
+// among its first limit events, or all of them for 0, and whether it is the
+// log's first message. A session that is gone holds none.
+func (e *Engine) sent(ctx context.Context, id, firing string, limit int) (sent, first bool, err error) {
+	evs, err := e.o.Sessions.Events(ctx, id, 1, limit)
+	if errors.Is(err, session.ErrNotFound) {
+		return false, false, nil
+	}
+	if err != nil {
+		return false, false, fmt.Errorf("triggers: the log of %s: %w", id, err)
+	}
+	first = true
+	for _, ev := range evs {
+		if ev.Type != session.TypeUserMessage {
+			continue
+		}
+		var m session.UserMessage
+		if ev.Decode(&m) == nil && m.FiringID == firing {
+			return true, first, nil
+		}
+		first = false
+	}
+	return false, false, nil
 }
 
 // record records a decided firing whose stored outcome is from, and its
@@ -609,6 +698,9 @@ func (e *Engine) locked(ctx context.Context, id string, fn func() error) error {
 	}
 	stop := make(chan struct{})
 	renewed := make(chan struct{})
+	// The lease is held to the end of fn, which outlives ctx while it
+	// finishes a firing.
+	held := context.WithoutCancel(ctx)
 	go func() {
 		defer close(renewed)
 		tick := time.NewTicker(LeaseTTL / 4)
@@ -618,8 +710,8 @@ func (e *Engine) locked(ctx context.Context, id string, fn func() error) error {
 			case <-stop:
 				return
 			case <-tick.C:
-				if _, err := e.o.Store.LeaseTrigger(ctx, id, e.o.Replica, e.o.Now().Add(LeaseTTL)); err != nil {
-					e.o.Log.ErrorContext(ctx, "renew a trigger's lease", "trigger", id, "err", err)
+				if _, err := e.o.Store.LeaseTrigger(held, id, e.o.Replica, e.o.Now().Add(LeaseTTL)); err != nil {
+					e.o.Log.ErrorContext(held, "renew a trigger's lease", "trigger", id, "err", err)
 				}
 			}
 		}
@@ -627,18 +719,37 @@ func (e *Engine) locked(ctx context.Context, id string, fn func() error) error {
 	err := fn()
 	close(stop)
 	<-renewed
-	if rerr := e.o.Store.ReleaseTrigger(context.WithoutCancel(ctx), id, e.o.Replica); rerr != nil {
-		e.o.Log.ErrorContext(ctx, "release a trigger's lease", "trigger", id, "err", rerr)
+	if rerr := e.o.Store.ReleaseTrigger(held, id, e.o.Replica); rerr != nil {
+		e.o.Log.ErrorContext(held, "release a trigger's lease", "trigger", id, "err", rerr)
 	}
 	return err
 }
 
 // run claims a firing and, when it is this one's to act on, decides and
-// records it. A firing claimed before answers as recorded.
+// records it. A firing claimed before answers as recorded, and one a try
+// claimed and stopped before its record is recorded as that try left it. A
+// firing that began is finished though ctx ends, so what it sent is on
+// record.
 func (e *Engine) run(ctx context.Context, t store.Trigger, spec v1.TriggerSpec, f store.Firing, env *trigger.Envelope) (store.Firing, error) {
+	ctx = context.WithoutCancel(ctx)
 	claimed, fresh, err := e.o.Store.ClaimFiring(ctx, f)
 	if err != nil || !fresh {
 		return claimed, err
+	}
+	if claimed.Unrecorded {
+		r, err := render(t, spec, claimed, env)
+		if err != nil {
+			return store.Firing{}, err
+		}
+		again := claimed
+		again.Key = r.key
+		out, ok, err := e.acted(ctx, t, spec, again)
+		if err != nil {
+			return store.Firing{}, err
+		}
+		if ok {
+			return out, e.record(ctx, t, spec, out, "", nil)
+		}
 	}
 	out, scoped, err := e.decide(ctx, t, spec, claimed, env)
 	if err != nil {
@@ -734,7 +845,33 @@ func (e *Engine) split(ctx context.Context, t store.Trigger, spec v1.TriggerSpec
 	var runs []store.Run
 	var refusal store.Firing
 	failed := false
+	started := func(scope, id string) {
+		run := base
+		run.Scope, run.Outcome, run.SessionID, run.Ended = scope, store.OutcomeStarted, id, false
+		runs = append(runs, run)
+		if f.SessionID == "" {
+			f.Outcome, f.SessionID, f.Open = store.OutcomeStarted, id, true
+		}
+	}
 	for _, d := range due {
+		if f.Unrecorded {
+			// A try that stopped before its record may have started this
+			// scope's session.
+			id, err := e.o.Store.TriggerSession(ctx, t.ID, d.Scope)
+			if err != nil && !errors.Is(err, store.ErrNotFound) {
+				return store.Firing{}, nil, err
+			}
+			sent := false
+			if id != "" {
+				if sent, _, err = e.sent(ctx, id, f.ID, startEvents); err != nil {
+					return store.Firing{}, nil, err
+				}
+			}
+			if sent {
+				started(d.Scope, id)
+				continue
+			}
+		}
 		if spec.SkipIfActive == nil || *spec.SkipIfActive {
 			s, open, err := e.keySession(ctx, t.ID, d.Scope)
 			if err != nil {
@@ -773,11 +910,7 @@ func (e *Engine) split(ctx context.Context, t store.Trigger, spec v1.TriggerSpec
 		if err := e.o.Store.SetTriggerSession(ctx, t.ID, d.Scope, s.ID); err != nil {
 			return store.Firing{}, nil, err
 		}
-		run.Outcome, run.SessionID, run.Ended = store.OutcomeStarted, s.ID, false
-		runs = append(runs, run)
-		if f.SessionID == "" {
-			f.Outcome, f.SessionID, f.Open = store.OutcomeStarted, s.ID, true
-		}
+		started(d.Scope, s.ID)
 	}
 	switch {
 	case f.Outcome == store.OutcomeStarted:
@@ -1100,6 +1233,11 @@ func (e *Engine) flush(ctx context.Context, t store.Trigger, spec v1.TriggerSpec
 		if f.TriggerID != t.ID || f.Key != key {
 			continue
 		}
+		if ctx.Err() != nil {
+			return false, ctx.Err()
+		}
+		// As in run, a firing that began is finished.
+		ctx := context.WithoutCancel(ctx)
 		var env *trigger.Envelope
 		if len(f.Envelope) > 0 {
 			env = &trigger.Envelope{}
@@ -1114,6 +1252,18 @@ func (e *Engine) flush(ctx context.Context, t store.Trigger, spec v1.TriggerSpec
 		// The key the firing was held under is its key, whatever the
 		// template renders now.
 		r.key = key
+		// A pass that sent the message and stopped before its record left
+		// the firing held.
+		out, ok, err := e.acted(ctx, t, spec, f)
+		if err != nil {
+			return false, err
+		}
+		if ok {
+			if err := e.record(ctx, t, spec, out, store.OutcomeHeld, nil); err != nil {
+				return false, err
+			}
+			continue
+		}
 		// A held firing is sent only while the trigger it counts toward is
 		// under its allowance; one past it is skipped, and a held one-shot
 		// goes back to its time (spec 087).
@@ -1129,8 +1279,7 @@ func (e *Engine) flush(ctx context.Context, t store.Trigger, spec v1.TriggerSpec
 			continue
 		}
 		r.spend = spend
-		out, err := e.continueKey(ctx, t, spec, f, r, true)
-		if err != nil {
+		if out, err = e.continueKey(ctx, t, spec, f, r, true); err != nil {
 			return false, err
 		}
 		switch out.Outcome {
