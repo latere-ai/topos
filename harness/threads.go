@@ -844,7 +844,9 @@ func (t *turn) resumeThread(ctx context.Context, c pendingCall) (tools.Result, e
 		}
 		m, err := t.threadMachine(ctx, started, thread)
 		if err != nil {
-			return errorResult(CodeIsolationUnavailable, err.Error()), nil
+			// The answer stands without its worktree, and says so.
+			res.Content = append(res.Content, errorResult(CodeIsolationUnavailable, err.Error()).Content...)
+			return res, nil
 		}
 		return t.drove(ctx, m, thread, started, res, "", in.End)
 	}

@@ -234,6 +234,44 @@ func TestASettledWorktreeIsCommittedOnResume(t *testing.T) {
 	}
 }
 
+// TestASettledAnswerOutlivesItsWorktree: when the worktree of a thread
+// whose run had ended cannot be opened again, the caller still gets the
+// thread's answer, and is told that the worktree is not there.
+func TestASettledAnswerOutlivesItsWorktree(t *testing.T) {
+	var made atomic.Int32
+	m := oneTree{fakeMachine{kind: machine.KindHost}, &made}
+	e := setup(t, func(c *Config) {
+		withReviewer(nil)(c)
+		c.Machine = m
+	})
+	ctx := t.Context()
+	e.stub.Script(model, reply(ir.StopToolUse, spawnCall("toolu_s", `{"subagent":"reviewer","task":"Look.","isolation":"worktree"}`)), reply(ir.StopEndTurn, text("ok")))
+	e.stub.Script(reviewerModel, reply(ir.StopEndTurn, text("Line 3 leaks a file.")))
+	e.send(ctx, "Review.")
+	s, err := e.store.Get(ctx, e.s.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = e.h.RunTurn(ctx, s, e.all(), goneLog{e.log, func(batch []session.Event) bool {
+		return session.FinalText(batch, batch[0].Subagent) == "Line 3 leaks a file."
+	}})
+	if err == nil {
+		t.Fatal("the lost runner's turn ended")
+	}
+	// The next runner's machine keeps no worktrees.
+	e.cfg.Machine = m.fakeMachine
+	if e.h, err = New(e.cfg); err != nil {
+		t.Fatal(err)
+	}
+	if out := e.turn(ctx); out.StopReason != session.StopEndTurn {
+		t.Fatalf("outcome %+v", out)
+	}
+	res := e.parentResults(t)
+	if len(res) != 1 || res[0].Outcome != tools.OutcomeOK || !strings.HasPrefix(res[0].Content[0].Text, "Line 3 leaks a file.") || !strings.Contains(res[0].Content[len(res[0].Content)-1].Text, CodeIsolationUnavailable) {
+		t.Fatalf("results %+v", res)
+	}
+}
+
 // oneTree is a machine that counts the worktrees made on it.
 type oneTree struct {
 	fakeMachine
