@@ -376,8 +376,9 @@ The runner brings the boundary forward by watching the store while a
 turn runs: an in-flight model request is canceled (its `model.request`
 has `outcome` `canceled`, no `agent.message` is appended, and its
 partial output is discarded), and running calls are canceled through
-their context. Every canceled call still gets a `tool.result`, with
-outcome `canceled`; `bash` sends its process group `SIGTERM` and
+their context, the calls a resume runs among them. A call of the step
+that had not started does not run. Every canceled call still gets a
+`tool.result`, with outcome `canceled`; `bash` sends its process group `SIGTERM` and
 `SIGKILL` 5 seconds later. A call whose tool returned before the cancel
 keeps its result; only a call cut short is `canceled`. Then the turn
 stops with `interrupted`.

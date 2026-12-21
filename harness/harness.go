@@ -876,6 +876,13 @@ func (t *turn) resume(ctx context.Context) error {
 	if err := t.checkDenials(ctx); err != nil {
 		return err
 	}
+	// What resumes runs under an interrupt as a step's calls do.
+	rctx := ctx
+	if len(run)+len(threads) > 0 {
+		var stop func()
+		rctx, stop = t.interruptible(ctx, true)
+		defer stop()
+	}
 	calls := make([]plannedCall, 0, len(run))
 	for _, c := range run {
 		// A call recorded under a name a thread tool had before runs the
@@ -904,7 +911,7 @@ func (t *turn) resume(ctx context.Context) error {
 		}
 		calls = append(calls, plannedCall{id: c.use.ToolUseID, tool: tool, input: input})
 	}
-	if err := t.runCalls(ctx, calls, &w); err != nil {
+	if err := t.runCalls(rctx, calls, &w); err != nil {
 		if _, spent := models.SpendRefused(err); spent {
 			if err := t.keepResumed(ctx, open); err != nil {
 				return err
@@ -913,7 +920,7 @@ func (t *turn) resume(ctx context.Context) error {
 		return t.callsStopped(ctx, err)
 	}
 	for _, c := range threads {
-		res, err := t.resumeThread(ctx, c)
+		res, err := t.resumeThread(rctx, c)
 		if isPause(err) {
 			w.paused(err)
 			continue
@@ -931,8 +938,8 @@ func (t *turn) resume(ctx context.Context) error {
 			return err
 		}
 	}
-	if interrupted {
-		return t.finish(ctx, session.StopInterrupted, "")
+	if interrupted || t.cut.Load() {
+		return t.finish(ctx, session.StopInterrupted, t.cutDetail())
 	}
 	if t.stoppedByDenials() {
 		return t.finish(ctx, session.StopDenials, "")
@@ -1003,7 +1010,7 @@ func (t *turn) stepOnce(ctx context.Context) error {
 		return err
 	}
 	t.lastEstimate = tokencount.Estimate(&req)
-	sctx, stop := t.interruptible(ctx)
+	sctx, stop := t.interruptible(ctx, false)
 	defer stop()
 	// reminder is what the step's request carries after its fold once a
 	// response of the model wrote a tool call as text (spec 062), nil
@@ -1109,17 +1116,19 @@ func (t *turn) signaled() bool {
 	}
 }
 
-// interruptible is the context one step's request and calls run under:
-// an interrupt cancels it and marks the step cut. In the session's own
+// interruptible is the context one step's request and calls run under,
+// and the calls a resume runs, which wait for no model and so start with
+// running set: an interrupt cancels it and marks the step cut. In the
+// session's own
 // thread, a message sent to be read now that the step's request did not
 // read cancels it too, at once while the request is in flight, and once
 // the running commands were asked to move and SendNowGrace passed while
 // the calls run (spec 098).
-func (t *turn) interruptible(ctx context.Context) (context.Context, func()) {
+func (t *turn) interruptible(ctx context.Context, running bool) (context.Context, func()) {
 	sctx, cancel := context.WithCancel(ctx)
 	t.cut.Store(false)
 	t.cutNow.Store(false)
-	t.answered.Store(false)
+	t.answered.Store(running)
 	t.moveNow = nil
 	var intr <-chan struct{}
 	if t.h.c.Interrupt != nil {
@@ -1179,6 +1188,24 @@ func (t *turn) interruptible(ctx context.Context) (context.Context, func()) {
 		<-exited
 		cancel()
 	}
+}
+
+// untilInterrupt is ctx, canceled when an interrupt arrives. A summary is
+// asked for under it: a message sent to be read now leaves the summary to
+// finish, since the request that reads the message needs it too.
+func (t *turn) untilInterrupt(ctx context.Context) (context.Context, func()) {
+	sctx, cancel := context.WithCancel(ctx)
+	if t.h.c.Interrupt != nil {
+		intr := t.h.c.Interrupt()
+		go func() {
+			select {
+			case <-intr:
+				cancel()
+			case <-sctx.Done():
+			}
+		}()
+	}
+	return sctx, cancel
 }
 
 // canceledRequest records a request an interrupt cut short: its
@@ -2227,6 +2254,12 @@ func (t *turn) call(ctx context.Context, c plannedCall, w *waits) error {
 // refusal returns beside it to stop the turn once the step's calls are
 // answered.
 func (t *turn) execute(ctx context.Context, c plannedCall, state tools.State) (tools.Result, error) {
+	// A call a cancel reached before it started does not run, whether or
+	// not its tool would notice. A question runs nothing, and what closed
+	// it answers it.
+	if ctx.Err() != nil && c.tool.Definition().Name != ToolQuestion {
+		return settle(ctx, tools.Result{}, ctx.Err()), nil
+	}
 	// A call whose every path is under /memory/ runs on the memory
 	// machine and opens no other (spec 093), and so does a bash call whose
 	// line the memory machine runs itself (spec 097).

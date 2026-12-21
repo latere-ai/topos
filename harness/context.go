@@ -324,15 +324,23 @@ func (t *turn) summarize(ctx context.Context, before int64, to uint64, cause str
 	}
 	req.ToolChoice = &ir.ToolChoice{Mode: ir.ToolChoiceNone}
 	began := t.h.c.Clock()
-	res, attempts, err := t.send(ctx, req, false)
-	if err != nil {
+	sctx, stop := t.untilInterrupt(ctx)
+	defer stop()
+	res, attempts, err := t.send(sctx, req, false)
+	si := sendInfo{maxTokens: *req.MaxTokens, toolsSHA: toolsSHA, attempts: attempts, latency: t.h.c.Clock().Sub(began), shares: t.shares(req)}
+	switch {
+	case err == nil:
+	case ctx.Err() != nil:
+		return false, err
+	case sctx.Err() != nil:
+		return false, t.canceledRequest(ctx, si)
+	default:
 		se, eerr := t.sessionError(CodeCompactionFailed, err.Error(), models.Retryable(err), httpDetail(err))
 		if eerr != nil {
 			return false, eerr
 		}
 		return false, t.finish(ctx, session.StopError, CodeCompactionFailed, se)
 	}
-	si := sendInfo{maxTokens: *req.MaxTokens, toolsSHA: toolsSHA, attempts: attempts, latency: t.h.c.Clock().Sub(began), shares: t.shares(req)}
 	mr, err := t.modelRequest(ctx, res, si, "ok")
 	if err != nil {
 		return false, err
