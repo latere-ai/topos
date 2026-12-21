@@ -121,18 +121,16 @@ func absolute(base, name string) string {
 }
 
 func grep(ctx context.Context, fsys fs.FS, base, rel string, q SearchRequest) (SearchResult, error) {
-	expr := q.Pattern
-	flags := ""
+	// ^ and $ are the start and the end of a line in every mode, whether
+	// the expression is matched against a line or the whole file.
+	flags := "m"
 	if q.CaseInsensitive {
 		flags += "i"
 	}
 	if q.Multiline {
 		flags += "s"
 	}
-	if flags != "" {
-		expr = "(?" + flags + ")" + expr
-	}
-	re, err := regexp.Compile(expr)
+	re, err := regexp.Compile("(?" + flags + ")" + q.Pattern)
 	if err != nil {
 		return SearchResult{}, fmt.Errorf("machine: the pattern is not a valid RE2 expression: %w", err)
 	}

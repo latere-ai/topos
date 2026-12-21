@@ -101,6 +101,25 @@ func TestGrepModes(t *testing.T) {
 	}
 }
 
+// TestGrepAnchorsAreALines: ^ and $ are the start and the end of a line in
+// every output mode, with multiline and without.
+func TestGrepAnchorsAreALines(t *testing.T) {
+	src := fstest.MapFS{"a.go": {Data: []byte("// license\npackage foo\n\nfunc main() {}\n")}}
+	for pattern, line := range map[string]string{"^func main": "4:func main() {}", "^package foo$": "2:package foo", "license$": "1:// license"} {
+		for mode, want := range map[string]string{ModeFiles: "/w/a.go", ModeCount: "/w/a.go:1", ModeContent: "/w/a.go:" + line} {
+			for _, multiline := range []bool{false, true} {
+				res, err := SearchFS(t.Context(), src, "/w", ".", SearchRequest{Kind: SearchGrep, Pattern: pattern, OutputMode: mode, Multiline: multiline})
+				if err != nil {
+					t.Fatal(err)
+				}
+				if !slices.Equal(res.Lines, []string{want}) {
+					t.Errorf("%s, %s, multiline %v: %q, want %q", pattern, mode, multiline, res.Lines, want)
+				}
+			}
+		}
+	}
+}
+
 func TestGlobNewestFirst(t *testing.T) {
 	got := lines(t, SearchRequest{Kind: SearchGlob, Pattern: "**/*.go"}, ".").Lines
 	want := []string{"/work/main.go", "/work/pkg/lib.go", "/work/util.go"}
