@@ -1217,24 +1217,25 @@ func (c *call) deleteSession() error {
 	if s.Wake != nil {
 		c.s.dropWake(ctx, s.ID, s.Wake.TriggerID)
 	}
-	// The session is gone whatever its leftovers do, so a failed removal
-	// is logged for the operator and the delete still succeeds.
-	c.s.dropAnswers(ctx, s.ID)
-	if c.s.o.Deleted != nil {
-		if err := c.s.o.Deleted(s.ID); err != nil {
-			c.s.o.Log.ErrorContext(c.r.Context(), "remove a deleted session's files", "session", s.ID, "err", err)
-		}
-	}
+	c.s.deleted(ctx, s.ID)
 	c.w.WriteHeader(http.StatusNoContent)
 	return nil
 }
 
-// dropAnswers removes the answers kept for idempotency keys that tell of
-// the deleted session id, which can hold its messages. One a failure
-// leaves is removed when it expires.
-func (s *Server) dropAnswers(ctx context.Context, id string) {
+// deleted removes what the deleted session id leaves behind: the answers
+// kept for idempotency keys that tell of it, which can hold its messages,
+// and its files on this host. The session is gone whatever its leftovers
+// do, so a failed removal is logged for the operator and the delete still
+// succeeds; an answer left is removed when it expires.
+func (s *Server) deleted(ctx context.Context, id string) {
 	if err := s.o.Objects.DropIdempotency(ctx, id); err != nil {
 		s.o.Log.ErrorContext(ctx, "remove the answers kept of a deleted session", "session", id, "err", err)
+	}
+	if s.o.Deleted == nil {
+		return
+	}
+	if err := s.o.Deleted(id); err != nil {
+		s.o.Log.ErrorContext(ctx, "remove a deleted session's files", "session", id, "err", err)
 	}
 }
 

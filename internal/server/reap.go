@@ -66,7 +66,7 @@ func (s *Server) Reap(ctx context.Context) error {
 		if err := s.o.Sessions.Delete(ctx, sess.ID); err != nil {
 			return skipHeld(err)
 		}
-		s.dropAnswers(ctx, sess.ID)
+		s.deleted(ctx, sess.ID)
 		return nil
 	}))
 	errs = append(errs, s.o.Objects.PruneIdempotency(ctx, now))

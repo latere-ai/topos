@@ -6,6 +6,7 @@ package server
 import (
 	"errors"
 	"net/http"
+	"slices"
 	"testing"
 	"time"
 
@@ -15,12 +16,20 @@ import (
 )
 
 // TestReaperExpiresAndDeletes: an idle session past expires_at is ended
-// expired; an ended session past its retention is deleted, one within it
+// expired; an ended session past its retention is deleted, with what the
+// server keeps for it outside the store, and one within it
 // and one with no retention are kept; an idle session before its expiry
 // is left alone.
 func TestReaperExpiresAndDeletes(t *testing.T) {
 	now := time.Date(2026, 9, 27, 12, 0, 0, 0, time.UTC)
-	f := newFixture(t, func(o *Options) { o.Now = func() time.Time { return now } })
+	var removed []string
+	f := newFixture(t, func(o *Options) {
+		o.Now = func() time.Time { return now }
+		o.Deleted = func(id string) error {
+			removed = append(removed, id)
+			return errors.New("the directory is busy")
+		}
+	})
 	ctx := t.Context()
 	create := func(expires time.Time, retention string) session.Session {
 		t.Helper()
@@ -64,6 +73,9 @@ func TestReaperExpiresAndDeletes(t *testing.T) {
 	}
 	if _, err := f.sessions.Get(ctx, gone.ID); !errors.Is(err, session.ErrNotFound) {
 		t.Fatalf("the session past its retention: %v", err)
+	}
+	if !slices.Equal(removed, []string{gone.ID}) {
+		t.Fatalf("what is kept outside the store was removed for %v, want %s alone", removed, gone.ID)
 	}
 	for _, s := range []session.Session{kept, forever} {
 		if _, err := f.sessions.Get(ctx, s.ID); err != nil {
