@@ -14,6 +14,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"slices"
 	"strings"
 	"sync"
@@ -582,6 +583,9 @@ type shared struct {
 	// place of the one call at a time that drives each (hold).
 	running int
 	driving map[string]chan struct{}
+	// calls are the ids of the session's calls, in every thread, once a
+	// step needed them (ownIDs).
+	calls map[string]bool
 	// delivering serializes the threads' writes of a message's files,
 	// and undeliverable holds the files this turn could not write.
 	delivering    sync.Mutex
@@ -1626,6 +1630,7 @@ func (s *stayed) Error() string { return "harness: the turn stayed on its model:
 // one batch, so a log holds no call that nothing records and nothing
 // answers, which a provider refuses to read.
 func (t *turn) commitStep(ctx context.Context, res models.Result, si sendInfo) error {
+	res = t.ownIDs(res)
 	mrEvent, err := t.modelRequest(ctx, res, si, "ok")
 	if err != nil {
 		return err
@@ -1741,6 +1746,62 @@ func (t *turn) commitStep(ctx context.Context, res models.Result, si sendInfo) e
 		return t.finish(ctx, reason, "")
 	}
 	return nil
+}
+
+// ownIDs is the response with an id of its own for each call: a call
+// whose id another call of the session has, as from a provider that
+// numbers the calls of each response from zero, gets a new one. The log
+// matches a result, and a person's answer, to its call by the id alone.
+func (t *turn) ownIDs(res models.Result) models.Result {
+	if !slices.ContainsFunc(res.Message.Blocks, func(b lux.Block) bool { return b.ToolUse != nil }) {
+		return res
+	}
+	events := t.events()
+	t.sh.mu.Lock()
+	defer t.sh.mu.Unlock()
+	if t.sh.calls == nil {
+		t.sh.calls = callIDs(events)
+	}
+	res.Message.Blocks = slices.Clone(res.Message.Blocks)
+	for i, b := range res.Message.Blocks {
+		if b.ToolUse == nil {
+			continue
+		}
+		if t.sh.calls[b.ToolUse.ID] {
+			use := *b.ToolUse
+			use.ID = session.NewID("toolu_")
+			if raw, broken := res.InvalidArgs[b.ToolUse.ID]; broken {
+				res.InvalidArgs = maps.Clone(res.InvalidArgs)
+				res.InvalidArgs[use.ID] = raw
+			}
+			res.Message.Blocks[i].ToolUse = &use
+		}
+		t.sh.calls[res.Message.Blocks[i].ToolUse.ID] = true
+	}
+	return res
+}
+
+// callIDs are the ids of the calls a log holds, in every thread.
+func callIDs(log []session.Event) map[string]bool {
+	ids := map[string]bool{}
+	for _, e := range log {
+		if id := e.Answers(); id != "" {
+			ids[id] = true
+		}
+		if e.Type != session.TypeAgentMessage || e.Redacted() {
+			continue
+		}
+		var p session.AgentMessage
+		if e.Decode(&p) != nil {
+			continue
+		}
+		for _, b := range p.Message.Blocks {
+			if b.ToolUse != nil {
+				ids[b.ToolUse.ID] = true
+			}
+		}
+	}
+	return ids
 }
 
 // cutCall is the call a response that stopped at max_tokens was cut

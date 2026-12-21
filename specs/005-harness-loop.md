@@ -146,8 +146,10 @@ fold refuses the log, [[004-session-log]]) and ends the turn idle with
       `agent.tool_use`, as an invalid one is
       ([[059-publishing-to-a-chosen-app]]). The `tool.result` of every
       call the step refused, invalid or blocked, is in the batch too, so
-      no call is left with neither a record nor an answer. Nothing runs
-      before this batch is durable.
+      no call is left with neither a record nor an answer. A call whose
+      id another call of the session has gets a new id before the batch
+      is written, since a result and a person's answer name their call by
+      its id alone. Nothing runs before this batch is durable.
    5. Dispatch on the IR stop reason (the table below).
    6. Run the calls whose verdict is allow or flag; commit point two
       is each `tool.result`, appended when its call returns.
