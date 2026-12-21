@@ -64,6 +64,10 @@ const (
 	requestTimeout = 30 * time.Second
 	// maxAnswer bounds what is read of one answer of the app host.
 	maxAnswer = 4 << 20
+	// maxUnanswered is how many reads in a row a wait makes of a host that
+	// does not answer them before it gives up: half a minute at PollEvery,
+	// longer than a host takes to restart.
+	maxUnanswered = 10
 )
 
 // MaxName is the most characters of the name a call gives the app it
@@ -1247,6 +1251,17 @@ func (e *hostError) Error() string {
 	return fmt.Sprintf("the app host refused with %s: %s", e.Code, strings.TrimSuffix(e.Message, "."))
 }
 
+// errUnreached marks a request the app host did not answer in full.
+var errUnreached = errors.New("the app host could not be reached")
+
+// unanswered reports a request the app host could not serve, which the
+// same request may find served a moment later: it was not reached, or it
+// answered with a fault of its own.
+func unanswered(err error) bool {
+	he, ok := errors.AsType[*hostError](err)
+	return ok && he.Status >= http.StatusInternalServerError || errors.Is(err, errUnreached)
+}
+
 func isNotFound(err error) bool {
 	he, ok := errors.AsType[*hostError](err)
 	return ok && he.Status == http.StatusNotFound
@@ -1286,14 +1301,14 @@ func (t *Tool) do(ctx context.Context, method, p string, body, out any) error {
 	}
 	resp, err := t.o.HTTP.Do(req)
 	if err != nil {
-		return fmt.Errorf("the app host could not be reached: %w", err)
+		return fmt.Errorf("%w: %w", errUnreached, err)
 	}
 	b, rerr := io.ReadAll(io.LimitReader(resp.Body, maxAnswer))
 	if cerr := resp.Body.Close(); rerr == nil {
 		rerr = cerr
 	}
 	if rerr != nil {
-		return fmt.Errorf("read the app host's answer: %w", rerr)
+		return fmt.Errorf("%w: read its answer: %w", errUnreached, rerr)
 	}
 	if resp.StatusCode >= 300 {
 		he := &hostError{Status: resp.StatusCode}
@@ -1682,13 +1697,12 @@ func run(ctx context.Context, m machine.Machine, script string) (string, error) 
 // commit is done or the wait passes. found reports a deploy of the
 // commit, and done that it is ready, failed or canceled.
 func (t *Tool) waitDeploy(ctx context.Context, a hostApp, commit string) (d hostDeploy, found, done bool, err error) {
-	deadline := time.Now().Add(t.o.Wait)
-	for {
+	done, err = t.poll(ctx, func() (bool, error) {
 		var list struct {
 			Deploys []hostDeploy `json:"deploys"`
 		}
 		if err := t.do(ctx, http.MethodGet, a.path()+"/deploys", nil, &list); err != nil {
-			return hostDeploy{}, false, false, err
+			return false, err
 		}
 		for _, x := range list.Deploys {
 			if x.Preview && x.CommitSHA == commit {
@@ -1696,36 +1710,61 @@ func (t *Tool) waitDeploy(ctx context.Context, a hostApp, commit string) (d host
 				break
 			}
 		}
-		if found {
-			switch d.Status {
-			case session.PublishReady, "live":
-				d.Status = session.PublishReady
-				return d, true, true, nil
-			case session.PublishFailed, session.PublishCanceled:
-				return d, true, true, nil
-			}
+		switch {
+		case !found:
+			return false, nil
+		case d.Status == session.PublishReady || d.Status == "live":
+			d.Status = session.PublishReady
+			return true, nil
 		}
-		if !sleep(ctx, deadline, t.o.PollEvery) {
-			return d, found, false, ctx.Err()
-		}
-	}
+		return d.Status == session.PublishFailed || d.Status == session.PublishCanceled, nil
+	})
+	return d, found, done, err
 }
 
 // waitRelease reads the release of tag of the app a until it is
 // released, refused or failed, or the wait passes. A tag the host has not
 // seen yet is not found, and read again.
 func (t *Tool) waitRelease(ctx context.Context, a hostApp, tag string) (r hostReleaseDetail, done bool, err error) {
+	done, err = t.poll(ctx, func() (bool, error) {
+		if err := t.do(ctx, http.MethodGet, a.path()+"/releases/"+url.PathEscape(tag), nil, &r); err != nil {
+			if isNotFound(err) {
+				return false, nil
+			}
+			return false, err
+		}
+		return r.Release.Status != "" && r.Release.Status != session.PublishPending, nil
+	})
+	return r, done, err
+}
+
+// poll calls read every PollEvery until it is done, it fails or the wait
+// passes, and reports whether it was done. The host works on while it
+// restarts or while something before it does not reach it, so a read it did
+// not answer is made again: only maxUnanswered of them in a row, or a wait
+// with no answer at all, are the read's error.
+func (t *Tool) poll(ctx context.Context, read func() (done bool, err error)) (bool, error) {
 	deadline := time.Now().Add(t.o.Wait)
+	answered, failed := false, 0
 	for {
-		err := t.do(ctx, http.MethodGet, a.path()+"/releases/"+url.PathEscape(tag), nil, &r)
+		done, err := read()
 		switch {
-		case err == nil && r.Release.Status != "" && r.Release.Status != session.PublishPending:
-			return r, true, nil
-		case err != nil && !isNotFound(err):
-			return r, false, err
+		case err == nil && done:
+			return true, nil
+		case err == nil:
+			answered, failed = true, 0
+		case !unanswered(err):
+			return false, err
+		default:
+			if failed++; failed == maxUnanswered {
+				return false, err
+			}
 		}
 		if !sleep(ctx, deadline, t.o.PollEvery) {
-			return r, false, ctx.Err()
+			if cerr := ctx.Err(); cerr != nil || answered {
+				return false, cerr
+			}
+			return false, err
 		}
 	}
 }

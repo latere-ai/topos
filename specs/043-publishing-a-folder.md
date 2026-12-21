@@ -150,7 +150,11 @@ names it, since a local run has no app host and no sandbox.
 3. **The wait.** The runner reads the app's deploys every
    `PollEvery` until the preview deploy of the pushed commit is
    `ready`, `failed` or `canceled`, for at most `Wait`. A failed
-   deploy's log is read and its last `LogTail` lines go to the model.
+   deploy's log is read and its last `LogTail` lines go to the model. A
+   read the host does not answer, or answers with a 5xx, is made again,
+   here and while a release is waited for: the host works on while it
+   restarts. The wait ends with the read's error after `maxUnanswered` of
+   them in a row, or when none was answered in time.
 
 **Releasing.** `release: true` takes the commit of the thread's newest
 preview that stands, and the app it was published to: the last whose
@@ -300,6 +304,7 @@ once the publish had answered).
 |---|---|
 | `Wait`, the longest a call waits for a preview or a release | 10 minutes |
 | `PollEvery`, how often the host is read while waiting | 3 seconds |
+| `maxUnanswered`, the unanswered reads in a row that end a wait | 10 |
 | `LogTail`, the lines of a failed build's log the model reads | 40 |
 | the commit and push in the sandbox | 5 minutes |
 

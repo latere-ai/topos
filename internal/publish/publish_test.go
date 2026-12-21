@@ -357,6 +357,75 @@ func TestOutcomes(t *testing.T) {
 	}
 }
 
+// TestAWaitOutlastsAHostThatRestarts: a wait for a build or a release goes
+// on through reads the app host does not answer, a fault of its own or a
+// connection it drops, and answers what the host says after them. It ends
+// at once on a refusal, after ten unanswered reads in a row, and with the
+// error of a host that never answered in time.
+func TestAWaitOutlastsAHostThatRestarts(t *testing.T) {
+	down := refused(http.StatusBadGateway, "")
+	ready := deploys(map[string]any{"id": "d1", "status": "ready", "preview": true, "commit_sha": sha1, "preview_url": "https://d1--a-poem.apps.example"})
+	released := func(int) (int, any) {
+		return http.StatusOK, map[string]any{"release": map[string]any{"tag": "v1", "commit_sha": sha1, "status": "released"}}
+	}
+	after := func(n int, first, then func(int) (int, any)) func(int) (int, any) {
+		return func(i int) (int, any) {
+			if i <= n {
+				return first(i)
+			}
+			return then(i)
+		}
+	}
+	drop := func(int) (int, any) { panic(http.ErrAbortHandler) }
+	for name, c := range map[string]struct {
+		deploys, release func(int) (int, any)
+		wait             time.Duration
+		status, text     string
+		reads            int
+	}{
+		"a build after faults":           {deploys: after(9, down, ready), status: session.PublishReady, text: "https://d1--a-poem.apps.example", reads: 10},
+		"a build after dropped requests": {deploys: after(3, drop, ready), status: session.PublishReady, text: "https://d1--a-poem.apps.example", reads: 4},
+		"faults between answers": {deploys: func(n int) (int, any) {
+			switch {
+			case n == 25:
+				return ready(n)
+			case n%8 == 0:
+				return deploys()(n)
+			}
+			return down(n)
+		}, status: session.PublishReady, text: "https://d1--a-poem.apps.example", reads: 25},
+		"a host that stays down":     {deploys: down, text: "502", reads: 10},
+		"a host that never answered": {deploys: down, wait: 8 * time.Millisecond, text: "502"},
+		"a refusal":                  {deploys: refused(http.StatusForbidden, "forbidden"), text: "forbidden", reads: 1},
+		"a release after faults":     {deploys: ready, release: after(9, down, released), status: session.PublishReleased, text: "Released v1", reads: 10},
+		"a release of a host down":   {deploys: ready, release: down, text: "502", reads: 10},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := newHost(t, map[string]func(int) (int, any){
+				"POST /apps":                   created("a-poem"),
+				"GET /apps/a-poem":             app("a-poem"),
+				"GET /apps/a-poem/deploys":     c.deploys,
+				"GET /apps/a-poem/releases":    func(int) (int, any) { return http.StatusOK, map[string]any{"releases": []map[string]any{}} },
+				"GET /apps/a-poem/releases/v1": c.release,
+			})
+			tool := newTool(t, h, creds{})
+			tool.o.Wait, tool.o.PollEvery = cmp.Or(c.wait, time.Minute), time.Millisecond
+			m := &fakeMachine{dirs: map[string]bool{"/work/site": true}, outputs: []string{"1 " + sha1 + "\n"}}
+			input, read := `{"path":"site"}`, "GET /apps/a-poem/deploys"
+			if c.release != nil {
+				input, read = `{"path":"site","release":true}`, "GET /apps/a-poem/releases/v1"
+			}
+			res, err := tool.Run(t.Context(), call(input, m, tools.State{}))
+			if got := metaOf(res); err != nil || got.Status != c.status || !strings.Contains(resultText(res), c.text) {
+				t.Fatalf("%+v %+v %v", res, got, err)
+			}
+			if n := h.count(read); c.reads != 0 && n != c.reads {
+				t.Fatalf("%d reads, want %d", n, c.reads)
+			}
+		})
+	}
+}
+
 // TestRefusals: a path that is no folder, a release of an app whose
 // results record no folder and that has no preview, a push URL on
 // another host, an app host that refuses, a git
