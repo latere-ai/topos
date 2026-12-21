@@ -137,6 +137,71 @@ func TestCheckpointsOutsideARepository(t *testing.T) {
 	}
 }
 
+// TestARestoreRemovesEveryAddedFile: a restore removes the files a turn
+// added whatever their names, in a checkout, below the top of one and
+// outside any, and leaves the checkout's files outside the working
+// directory alone.
+func TestARestoreRemovesEveryAddedFile(t *testing.T) {
+	needGit(t)
+	names := []string{"plain.txt", "über.txt", "with space.txt", " leading.txt", "sub/tab\there.txt", `quote".txt`}
+	for _, where := range []string{"checkout", "subdirectory", "outside"} {
+		t.Run(where, func(t *testing.T) {
+			env := []string{"PATH=" + os.Getenv("PATH"), "HOME=" + t.TempDir()}
+			h, top := open(t, env)
+			c := &Checkpointer{Machine: h, SessionID: "ses_3", SessionRepo: filepath.Join(t.TempDir(), "ses_3.git")}
+			work := top
+			if where != "outside" {
+				git(t, h, nil, "init --quiet -b main")
+			}
+			if where == "subdirectory" {
+				work = filepath.Join(top, "app")
+				write(t, filepath.Join(work, "a.txt"), "one")
+				below, err := host.Open(host.Options{Workdir: work, SpillDir: filepath.Join(t.TempDir(), "spill"), Environ: env})
+				if err != nil {
+					t.Fatal(err)
+				}
+				t.Cleanup(func() {
+					if err := below.Release(t.Context(), true); err != nil {
+						t.Error(err)
+					}
+				})
+				c.Machine = below
+			}
+			write(t, filepath.Join(work, "a.txt"), "one")
+			write(t, filepath.Join(work, "leading.txt"), "kept")
+			first, err := c.Take(t.Context(), 1, "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, name := range names {
+				write(t, filepath.Join(work, name), "added")
+			}
+			beside := filepath.Join(top, "beside", "plain.txt")
+			if where == "subdirectory" {
+				write(t, beside, "the person's")
+			}
+			second, err := c.Take(t.Context(), 2, first.Commit)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := c.Restore(t.Context(), first.Commit, second.Commit); err != nil {
+				t.Fatal(err)
+			}
+			for _, name := range names {
+				if _, err := os.Stat(filepath.Join(work, name)); !os.IsNotExist(err) {
+					t.Errorf("%q is still there: %v", name, err)
+				}
+			}
+			if read(t, filepath.Join(work, "a.txt")) != "one" || read(t, filepath.Join(work, "leading.txt")) != "kept" {
+				t.Error("a file of the checkpoint changed")
+			}
+			if where == "subdirectory" && read(t, beside) != "the person's" {
+				t.Error("a file outside the working directory changed")
+			}
+		})
+	}
+}
+
 func TestCheckpointsInACheckoutLeaveHeadAndIndexAlone(t *testing.T) {
 	needGit(t)
 	h, work := open(t, nil)

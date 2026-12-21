@@ -118,6 +118,12 @@ func (c *Checkpointer) Ref(turn int) string {
 // git runs a git command in the working directory with env added and
 // returns its trimmed output.
 func (c *Checkpointer) git(ctx context.Context, env map[string]string, args string) (string, error) {
+	out, err := c.output(ctx, env, args)
+	return strings.TrimSpace(out), err
+}
+
+// output is git with its output as git wrote it.
+func (c *Checkpointer) output(ctx context.Context, env map[string]string, args string) (string, error) {
 	res, err := c.Machine.Exec(ctx, machine.ExecRequest{Command: "git " + args, Env: env, Timeout: 2 * time.Minute})
 	if err != nil {
 		return "", fmt.Errorf("checkpoint: git %s: %w", firstWord(args), err)
@@ -128,7 +134,7 @@ func (c *Checkpointer) git(ctx context.Context, env map[string]string, args stri
 	if res.ExitCode != 0 {
 		return "", fmt.Errorf("checkpoint: git %s exited %d: %s", firstWord(args), res.ExitCode, strings.TrimSpace(string(res.Output)))
 	}
-	return strings.TrimSpace(string(res.Output)), nil
+	return string(res.Output), nil
 }
 
 func firstWord(s string) string {
@@ -441,11 +447,14 @@ func (c *Checkpointer) Restore(ctx context.Context, commit, saved string) (err e
 		return fmt.Errorf("%s: %w", CodeMissing, err)
 	}
 	if saved != "" {
-		gone, err := c.git(ctx, env, "diff --name-only --no-renames --diff-filter=D "+saved+" "+commit)
+		// The names are relative to the working directory, which may be
+		// below the repository's top, and end in a NUL, without which git
+		// quotes a name that is not ASCII.
+		gone, err := c.output(ctx, env, "diff -z --relative --name-only --no-renames --diff-filter=D "+saved+" "+commit)
 		if err != nil {
 			return err
 		}
-		for p := range strings.SplitSeq(gone, "\n") {
+		for p := range strings.SplitSeq(gone, "\x00") {
 			if p == "" {
 				continue
 			}
