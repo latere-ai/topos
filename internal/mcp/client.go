@@ -337,7 +337,7 @@ func (c *Client) answer(resp *http.Response, id string, modern bool) (jsontext.V
 		return nil, statusError(resp)
 	}
 	var r response
-	if strings.HasPrefix(resp.Header.Get("Content-Type"), "text/event-stream") {
+	if isStream(resp) {
 		var err error
 		if r, err = readStream(body, id); err != nil {
 			return nil, err
@@ -428,10 +428,18 @@ func snippet(b []byte) string {
 	return s
 }
 
+// isStream reports whether the answer is an event stream.
+func isStream(resp *http.Response) bool {
+	return strings.HasPrefix(resp.Header.Get("Content-Type"), "text/event-stream")
+}
+
 // closeBody drains a little of an answer and closes it, so the connection
-// is kept.
+// is kept. An event stream is closed as it is: a server may hold it open
+// after the answer, and the drain would wait for it.
 func closeBody(resp *http.Response) {
-	_, _ = io.CopyN(io.Discard, resp.Body, 4<<10)
+	if !isStream(resp) {
+		_, _ = io.CopyN(io.Discard, resp.Body, 4<<10)
+	}
 	_ = resp.Body.Close()
 }
 

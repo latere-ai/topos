@@ -8,11 +8,13 @@ import (
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"latere.ai/x/pkg/llmdialect/ir"
 
@@ -264,6 +266,49 @@ func TestAnEarlierRevision(t *testing.T) {
 	reqs := stub.Requests()
 	if got := reqs[len(reqs)-1].Header.Get("Mcp-Session-Id"); got != "sess-2" {
 		t.Fatalf("the call went in session %q", got)
+	}
+}
+
+// TestACallReturnsWithItsAnswer: a call answered on an event stream
+// returns once the answer arrives, while the server still holds the
+// stream open.
+func TestACallReturnsWithItsAnswer(t *testing.T) {
+	done := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var q struct {
+			ID jsontext.Value `json:"id"`
+		}
+		if err := json.UnmarshalRead(r.Body, &q); err != nil {
+			t.Error(err)
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		if _, err := fmt.Fprintf(w, "data: {\"jsonrpc\":\"2.0\",\"id\":%s,\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"hi\"}]}}\n\n", q.ID); err != nil {
+			t.Error(err)
+		}
+		w.(http.Flusher).Flush()
+		select {
+		case <-r.Context().Done():
+		case <-done:
+		}
+	}))
+	defer srv.Close()
+	defer close(done)
+	c := NewClient(srv.URL, func(context.Context) (string, error) { return "t", nil }, srv.Client(), "x")
+	answered := make(chan error, 1)
+	go func() {
+		res, err := c.CallTool(t.Context(), "hello", nil, nil)
+		if err == nil && (len(res.Content) != 1 || res.Content[0].Text != "hi") {
+			err = fmt.Errorf("answered %+v", res)
+		}
+		answered <- err
+	}()
+	select {
+	case err := <-answered:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the call waits for the server to close the stream")
 	}
 }
 
