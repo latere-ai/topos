@@ -55,7 +55,7 @@ func (e *env) usedNames(thread string) []string {
 }
 
 // TestTheAgentAndSendMessageTools: a thread with subagents is offered
-// agent, with subagent, task, isolation, tools and budget, and
+// agent, with subagent, task, isolation and tools, and
 // send_message, with to, message and end, each described by its text.
 func TestTheAgentAndSendMessageTools(t *testing.T) {
 	e := setup(t, withReviewer(nil))
@@ -80,7 +80,7 @@ func TestTheAgentAndSendMessageTools(t *testing.T) {
 			inputs, required []string
 			description      string
 		}{
-			ToolAgent:       {[]string{"budget", "isolation", "subagent", "task", "tools"}, []string{"subagent", "task"}, prompts.Text(prompts.ToolAgent)},
+			ToolAgent:       {[]string{"isolation", "subagent", "task", "tools"}, []string{"subagent", "task"}, prompts.Text(prompts.ToolAgent)},
 			ToolSendMessage: {[]string{"end", "message", "to"}, []string{"to", "message"}, prompts.Text(prompts.ToolSendMessage)},
 		}
 		for _, d := range r.Tools {

@@ -441,7 +441,7 @@ func (s agentTool) Definition() tools.Definition {
 	return tools.Definition{
 		Name:        ToolAgent,
 		Description: prompts.Text(prompts.ToolAgent),
-		InputSchema: jsontext.Value(`{"type":"object","properties":{"subagent":{"type":"string","enum":` + string(enum) + `},"task":{"type":"string","minLength":1},"isolation":{"type":"string","enum":["shared","worktree"]},"tools":{"type":"array","items":{"type":"string"}},"budget":{"type":"number","minimum":0}},"required":["subagent","task"],"additionalProperties":false}`),
+		InputSchema: jsontext.Value(`{"type":"object","properties":{"subagent":{"type":"string","enum":` + string(enum) + `},"task":{"type":"string","minLength":1},"isolation":{"type":"string","enum":["shared","worktree"]},"tools":{"type":"array","items":{"type":"string"}}},"required":["subagent","task"],"additionalProperties":false}`),
 	}
 }
 

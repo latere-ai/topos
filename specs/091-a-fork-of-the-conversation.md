@@ -78,9 +78,9 @@ it:
   attached context, and the connections the person may be asked to
   connect (`headerBlocks` with `own` false, `harness/request.go`).
   `childConfig` drops the advisor, the question tool and `notify`.
-- `agent`'s schema takes a `budget`, its description
-  (`prompts/tools/agent-v1`) does not name it, and its `Run` does not
-  read it: nothing reads `budget` until the ceiling below is built. No
+- `agent`'s schema takes no `budget` until the ceiling below is built,
+  so a model is not told of a limit that nothing holds, and a call that
+  sends one is answered `invalid_input`. No
   thread has a ceiling of its own: the harness checks the session's
   spend against the session's ceiling before each request
   (`checkBudget`), whichever thread sends it. `subagent.started` has a

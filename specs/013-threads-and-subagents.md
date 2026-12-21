@@ -141,7 +141,7 @@ it.
 | `task` | the subagent's first message; a fresh subagent knows nothing else of this conversation |
 | `isolation` | `shared` (default) or `worktree` |
 | `tools` | optional: names narrowing the subagent's tools further |
-| `budget` | optional: a USD amount narrowing the subagent's budget, the ceiling [[091-a-fork-of-the-conversation]] defines and builds |
+| `budget` | not taken yet: a USD amount narrowing the subagent's budget, which comes with the ceiling [[091-a-fork-of-the-conversation]] defines and builds |
 
 The names follow the tool Claude Code gives a model for the same work,
 `Agent`, whose `subagent_type` names a defined subagent or `fork`
@@ -191,7 +191,7 @@ release after it refuses them:
 
 | Where | The old name | Read as |
 |---|---|---|
-| a call the model makes | `spawn` with `agent`, `task`, `isolation`, `tools`, `budget` | `agent` with `subagent`, `task`, `isolation`, `tools`, `budget` |
+| a call the model makes | `spawn` with `agent`, `task`, `isolation`, `tools` | `agent` with `subagent`, `task`, `isolation`, `tools` |
 | a call the model makes | `message` with `thread`, `content`, `end` | `send_message` with `to`, `message`, `end` |
 | a call recorded under an old name, held for a person's approval or left open when a runner stopped | `spawn`, `message` | resumed as the new tool, with the new inputs |
 | an approval list's pattern, or one a person's answer remembered | `spawn`, `message` | `agent`, `send_message` |
@@ -333,7 +333,7 @@ subagents ([[011-instructions-and-skills]]).
 | The advisor gets the caller's transcript, has no tools, runs on the configured model, keeps one conversation across calls, and its requests count in the meter every subagent shares | `harness.TestTheAdvisorSeesTheConversationAndActsOnNothing`, `harness.TestAnAdvisorCallResumes`, `harness.TestSubagentsDoNotInheritTheAdvisor` | built |
 | A call whose subagent finished before the runner stopped yields its final text without running it again, and a call that started no subagent is closed `unknown_effect` | `harness.TestAThreadThatFinishedBeforeACrashIsNotRunAgain` | built |
 | A session whose runner is lost while two subagents run resumes both from the log on another runner | `TestSubagentsResumeAfterRunnerLoss` | not built |
-| The tools are offered as `agent`, with `subagent`, `task`, `isolation`, `tools` and `budget`, and `send_message`, with `to`, `message` and `end`, described by `tools/agent-v2` and `tools/send_message-v1`, answering `too_many_subagents` and `subagent_not_found` and the next versions of the result texts | `harness.TestTheAgentAndSendMessageTools` | built |
+| The tools are offered as `agent`, with `subagent`, `task`, `isolation` and `tools`, and `send_message`, with `to`, `message` and `end`, described by `tools/agent-v2` and `tools/send_message-v1`, answering `too_many_subagents` and `subagent_not_found` and the next versions of the result texts | `harness.TestTheAgentAndSendMessageTools` | built |
 | Through the release that renames them, a call named `spawn` or `message` with the old inputs runs as the new tool and its `agent.tool_use` records the call as written; a call recorded under an old name and held or left open resumes as the new tool; a pattern naming an old name matches the new tool's calls; a client tool of an old name stays the client's; and an agent with subagents may not name a client tool `agent` or `send_message` | `harness.TestTheOldToolNamesRunForOneRelease`, `harness.TestACallRecordedUnderAnOldNameResumes`, `harness.TestAConfirmedCallOfAnOldNameRuns`, `harness.TestAPatternOfAnOldNameMatchesTheRenamedTool`, `harness.TestAToolOfAnOldNameIsItsOwn`, `manifest.TestAPatternNamingSpawnMatchesAgent`, `manifest.TestAClientToolMayNotTakeASubagentToolsName` | built |
 | A subagent named `fork` is refused at resolve | `manifest.TestForkIsNoSubagentsName` | not built |
 | The release after the rename refuses a call, a pattern and a recorded call of `spawn` or `message` as it refuses any unknown name | `harness.TestTheOldToolNamesAreRefused` | not built |
