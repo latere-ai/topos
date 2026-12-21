@@ -492,14 +492,18 @@ func (s *Server) idempotent(ctx context.Context, c *call) {
 		writeError(c.w, s.o.Log, err)
 		return
 	}
+	// The request and its record outlive a caller that hangs up: a repeat
+	// with the key then reads the answer rather than do the work again. The
+	// request ends before its reservation does, after which a repeat runs.
+	ctx = context.WithoutCancel(ctx)
+	run, cancel := context.WithTimeout(ctx, IdempotencyReserve)
+	defer cancel()
 	sum, now := sha256.Sum256(body), s.o.Now()
 	rec := store.Idempotency{
 		Subject: c.caller.Subject, Key: c.r.Header.Get("Idempotency-Key"),
 		Route: c.rt.method + " " + c.r.URL.Path, BodyHash: hex.EncodeToString(sum[:]),
 		ExpiresAt: now.Add(IdempotencyReserve),
 	}
-	// The record outlives a caller that hangs up mid-answer.
-	ctx = context.WithoutCancel(ctx)
 	held, fresh, err := s.o.Objects.Begin(ctx, rec)
 	switch {
 	case err != nil:
@@ -520,6 +524,7 @@ func (s *Server) idempotent(ctx context.Context, c *call) {
 		}
 		return
 	}
+	c.r = c.r.WithContext(run)
 	c.r.Body = io.NopCloser(bytes.NewReader(body))
 	rw := &recorder{ResponseWriter: c.w, status: http.StatusOK}
 	c.w = rw
@@ -530,28 +535,33 @@ func (s *Server) idempotent(ctx context.Context, c *call) {
 		if err := s.o.Objects.Abandon(ctx, rec); err != nil {
 			s.o.Log.ErrorContext(ctx, "abandon an idempotency key", "err", err)
 		}
-		return
+	} else {
+		rec.Status, rec.ContentType, rec.Body, rec.SessionID = rw.status, rw.Header().Get("Content-Type"), rw.body.Bytes(), c.about
+		if err := s.o.Objects.Finish(ctx, rec, now.Add(IdempotencyTTL)); err != nil {
+			s.o.Log.ErrorContext(ctx, "store an idempotent answer", "err", err)
+		}
 	}
-	rec.Status, rec.ContentType, rec.Body, rec.SessionID = rw.status, rw.Header().Get("Content-Type"), rw.body.Bytes(), c.about
-	if err := s.o.Objects.Finish(ctx, rec, now.Add(IdempotencyTTL)); err != nil {
-		s.o.Log.ErrorContext(ctx, "store an idempotent answer", "err", err)
+	if err := rw.send(); err != nil {
+		s.o.Log.WarnContext(ctx, "send an answer whose key is recorded", "err", err)
 	}
 }
 
-// recorder keeps a copy of the answer it passes on, for the idempotency
-// record.
+// recorder holds an answer for the idempotency record, and sends it once
+// the record is stored, so a caller that is gone fails neither the request
+// nor its record.
 type recorder struct {
 	http.ResponseWriter
 	status int
 	body   bytes.Buffer
 }
 
-func (r *recorder) WriteHeader(status int) {
-	r.status = status
-	r.ResponseWriter.WriteHeader(status)
-}
+func (r *recorder) WriteHeader(status int) { r.status = status }
 
-func (r *recorder) Write(b []byte) (int, error) {
-	r.body.Write(b)
-	return r.ResponseWriter.Write(b)
+func (r *recorder) Write(b []byte) (int, error) { return r.body.Write(b) }
+
+// send passes the answer on.
+func (r *recorder) send() error {
+	r.ResponseWriter.WriteHeader(r.status)
+	_, err := r.ResponseWriter.Write(r.body.Bytes())
+	return err
 }

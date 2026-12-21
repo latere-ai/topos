@@ -21,6 +21,7 @@ committed: the commit log already holds that.
 - **A schedule changed while its trigger fires starts at once.** A trigger applied with a new schedule at the moment the old one fired took the old schedule's next time, up to a day or a week away. It now fires next at the new schedule's own time.
 - **A forked session resumes on its own budget.** A fork that stopped on its budget, or waited for its machine, could not be resumed when its parent's spend and its own together reached the budget. The resume now counts what the fork spent itself, as its turns do.
 - **An `Idempotency-Key` whose request was cut short is free again after 5 minutes.** When the server stopped before it answered, every repeat with that key was refused as `conflict` for 24 hours. A repeat now runs the request again once the 5 minutes have passed.
+- **A request with an `Idempotency-Key` is done once, though its caller hangs up.** A client that timed out while its session was being created, and sent the request again with the same key, got a second session with the same message. The request now runs to its end, for up to 5 minutes, and the repeat reads its answer.
 
 ## v0.72.1 - 2026-12-11
 

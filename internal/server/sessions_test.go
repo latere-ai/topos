@@ -5,6 +5,7 @@ package server
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
@@ -675,6 +676,105 @@ func TestIdempotencyKey(t *testing.T) {
 	} else if a.decode(t, &s); s.Agent.ID != theirs.Status.ID || s.Initiator.Subject != bob {
 		t.Fatalf("bob's session %+v", s)
 	}
+}
+
+// hangingUp is a session store on which a caller hangs up once the store
+// has done its nth write, and that refuses a context that ended, as a
+// database does.
+type hangingUp struct {
+	session.Store
+	after  int
+	hangUp func()
+}
+
+func (h *hangingUp) wrote(err error) error {
+	if h.after--; h.after == 0 {
+		h.hangUp()
+	}
+	return err
+}
+
+func (h *hangingUp) Create(ctx context.Context, s session.Session, b map[session.Digest][]byte) error {
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	return h.wrote(h.Store.Create(ctx, s, b))
+}
+
+func (h *hangingUp) Append(ctx context.Context, id string, after uint64, evs []session.Event) (uint64, error) {
+	if ctx.Err() != nil {
+		return 0, ctx.Err()
+	}
+	n, err := h.Store.Append(ctx, id, after, evs)
+	return n, h.wrote(err)
+}
+
+func (h *hangingUp) Get(ctx context.Context, id string) (session.Session, error) {
+	if ctx.Err() != nil {
+		return session.Session{}, ctx.Err()
+	}
+	return h.Store.Get(ctx, id)
+}
+
+// gone is the answer's writer of a caller that hung up.
+type gone struct{ http.ResponseWriter }
+
+func (gone) Write([]byte) (int, error) { return 0, errors.New("the caller is gone") }
+
+// TestAKeyedRequestOutlivesItsCaller: a create and a fork whose caller
+// hangs up before the answer run to their end, and a repeat with the key
+// reads that answer and makes no other session.
+func TestAKeyedRequestOutlivesItsCaller(t *testing.T) {
+	for _, path := range []string{"", "/fork"} {
+		for writes := 1; writes <= 2; writes++ {
+			t.Run(fmt.Sprintf("POST /sessions%s, gone after write %d", path, writes), func(t *testing.T) {
+				h := &hangingUp{}
+				f := newFixture(t, func(o *Options) { h.Store, o.Sessions = o.Sessions, h })
+				f.apply("alice", "reviewer", "Review.")
+				target, body, had := "/v1/sessions", `{"agent":"reviewer","message":"Once."}`, 0
+				if path != "" {
+					s := f.create("alice", "reviewer")
+					f.turn(s.ID, 1, "Done.", 1)
+					target, body, had = "/v1/sessions/"+s.ID+path, `{"message":{"content":[{"type":"text","text":"Once."}]}}`, 1
+				}
+				ctx, cancel := context.WithCancel(t.Context())
+				h.after, h.hangUp = writes, cancel
+				req := httptest.NewRequestWithContext(ctx, http.MethodPost, target, strings.NewReader(body))
+				req.Header.Set("Authorization", "Bearer alice")
+				req.Header.Set("Idempotency-Key", "k1")
+				f.api.Handler().ServeHTTP(gone{httptest.NewRecorder()}, req)
+				if ctx.Err() == nil {
+					t.Fatalf("the request made fewer than %d writes", writes)
+				}
+				a := f.do(http.MethodPost, target, "alice", body, "Idempotency-Key", "k1")
+				if a.status != http.StatusCreated || a.header.Get("Idempotent-Replayed") != "true" {
+					t.Fatalf("the repeat is not the first answer: %d %s", a.status, a.body)
+				}
+				all, _, err := f.sessions.List(t.Context(), session.ListOptions{})
+				if err != nil || len(all) != had+1 {
+					t.Fatalf("%d sessions, %v, want %d", len(all), err, had+1)
+				}
+				var s session.Session
+				a.decode(t, &s)
+				evs, err := f.sessions.Events(t.Context(), s.ID, 1, 0)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if n := bytes.Count(rawEvents(evs), []byte("Once.")); n != 1 {
+					t.Fatalf("the session holds the message %d times", n)
+				}
+			})
+		}
+	}
+}
+
+// rawEvents are the payloads of evs, one after another.
+func rawEvents(evs []session.Event) []byte {
+	var raw []byte
+	for _, e := range evs {
+		raw = append(raw, e.Payload...)
+	}
+	return raw
 }
 
 // unfinished is an object store that keeps no answer while down is set, as
