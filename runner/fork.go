@@ -60,7 +60,7 @@ func (r *Runner) restoreFork(ctx context.Context, s session.Session, m machine.M
 	missing := func(err error) error {
 		return fmt.Errorf("the checkpoint %s of turn %d of %s: %w", target.Commit, turn, s.Parent.SessionID, err)
 	}
-	cp := r.checkpointerOn(m, s)
+	cp := r.checkpointer(m, s)
 	from := ""
 	if r.o.CheckpointDir != "" {
 		from = r.sessionRepo(s.Parent.SessionID)

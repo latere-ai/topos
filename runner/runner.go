@@ -324,7 +324,7 @@ func (r *Runner) drive(ctx context.Context, id string, lease session.Lease, serv
 		cfg.Checkpoint = func(context.Context, int, string) (*session.CheckpointRef, error) { return nil, nil }
 	}
 	if cfg.Checkpoint == nil {
-		cp := r.checkpointer(cfg, s)
+		cp := r.checkpointer(cfg.Machine, s)
 		cfg.Checkpoint = func(ctx context.Context, turn int, previous string) (*session.CheckpointRef, error) {
 			// A machine not opened yet has no files to keep, and a
 			// checkpoint must not open it.
@@ -743,14 +743,10 @@ func hasMachine(s session.Session, evs []session.Event) bool {
 	return false
 }
 
-func (r *Runner) checkpointer(cfg harness.Config, s session.Session) *checkpoint.Checkpointer {
-	return r.checkpointerOn(cfg.Machine, s)
-}
-
-// checkpointerOn takes the checkpoints of s's working directory on m,
+// checkpointer takes the checkpoints of s's working directory on m,
 // kept at the session's first repository when that is on the
 // checkpoint host.
-func (r *Runner) checkpointerOn(m machine.Machine, s session.Session) *checkpoint.Checkpointer {
+func (r *Runner) checkpointer(m machine.Machine, s session.Session) *checkpoint.Checkpointer {
 	cp := &checkpoint.Checkpointer{Machine: m, SessionID: s.ID, AgentID: s.Agent.ID, Remote: r.keptAt(s)}
 	if r.o.CheckpointDir != "" {
 		cp.SessionRepo = r.sessionRepo(s.ID)
@@ -809,7 +805,7 @@ func (r *Runner) Rewind(ctx context.Context, id string, turn int, by session.Sen
 		return session.SessionRewound{}, err
 	}
 	defer func() { err = errors.Join(err, cfg.Machine.Release(context.WithoutCancel(ctx), false)) }()
-	cp := r.checkpointer(cfg, s)
+	cp := r.checkpointer(cfg.Machine, s)
 	previous := harness.LastCheckpoint(evs, "")
 	saved, made, err := cp.Save(ctx, rewinds+1, previous)
 	if err != nil {
