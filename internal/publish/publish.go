@@ -1508,7 +1508,7 @@ func (t *Tool) onGitHost(pushURL string) error {
 
 // gitDir is the session's git directory for the app, in the sandbox's
 // own home, outside the workspace.
-func gitDir(slug string) string { return `"$HOME/.topos/publish/"` + quote(slug+".git") }
+func gitDir(slug string) string { return `"$HOME/.topos/publish/"` + machine.ShellQuote(slug+".git") }
 
 // pushed is what a push left: the commit at the session's branch, and
 // whether the call made it.
@@ -1532,9 +1532,9 @@ func (t *Tool) push(ctx context.Context, m machine.Machine, a hostApp, dir strin
 	var b strings.Builder
 	w := func(line string) { b.WriteString(line + "\n") }
 	w("set -e")
-	w("url=" + quote(a.Repository.PushURL))
-	w("branch=" + quote(session.Branch(t.s)))
-	w("export GIT_DIR=" + gitDir(a.Slug) + " GIT_WORK_TREE=" + quote(dir))
+	w("url=" + machine.ShellQuote(a.Repository.PushURL))
+	w("branch=" + machine.ShellQuote(session.Branch(t.s)))
+	w("export GIT_DIR=" + gitDir(a.Slug) + " GIT_WORK_TREE=" + machine.ShellQuote(dir))
 	w(`if [ ! -f "$GIT_DIR/HEAD" ]; then`)
 	w(`  mkdir -p "$GIT_DIR"`)
 	w(`  git init --quiet`)
@@ -1552,7 +1552,7 @@ func (t *Tool) push(ctx context.Context, m machine.Machine, a hostApp, dir strin
 	w(`changed=1`)
 	w(`if git rev-parse --verify --quiet HEAD >/dev/null && git diff --cached --quiet HEAD; then changed=0; fi`)
 	w(`if [ "$changed" = 1 ] || [ ` + force + ` = 1 ]; then`)
-	w(`  git -c user.name=` + quote(t.s.AgentName()) + ` -c user.email=` + quote(t.s.AgentName()+"@agents.topos.invalid") + ` commit --quiet --allow-empty -m ` + quote(msg))
+	w(`  git -c user.name=` + machine.ShellQuote(t.s.AgentName()) + ` -c user.email=` + machine.ShellQuote(t.s.AgentName()+"@agents.topos.invalid") + ` commit --quiet --allow-empty -m ` + machine.ShellQuote(msg))
 	w(`  changed=1`)
 	w(`fi`)
 	w(`git push --quiet "$url" "HEAD:refs/heads/$branch"`)
@@ -1584,9 +1584,9 @@ func (t *Tool) pushCheckout(ctx context.Context, m machine.Machine, g target, em
 	var b strings.Builder
 	w := func(line string) { b.WriteString(line + "\n") }
 	w("set -e")
-	w("cd " + quote(g.dir))
-	w("url=" + quote(g.repo.URL))
-	w("branch=" + quote(session.Branch(t.s)))
+	w("cd " + machine.ShellQuote(g.dir))
+	w("url=" + machine.ShellQuote(g.repo.URL))
+	w("branch=" + machine.ShellQuote(session.Branch(t.s)))
 	w(`exclude=$(git rev-parse --git-path info/exclude)`)
 	w(`mkdir -p "$(dirname "$exclude")"`)
 	w(`for p in node_modules/ lost+found/; do grep -qxF "$p" "$exclude" 2>/dev/null || printf '%s\n' "$p" >>"$exclude"; done`)
@@ -1594,7 +1594,7 @@ func (t *Tool) pushCheckout(ctx context.Context, m machine.Machine, g target, em
 	w(`changed=1`)
 	w(`if git rev-parse --verify --quiet HEAD >/dev/null && git diff --cached --quiet HEAD; then changed=0; fi`)
 	w(`if [ "$changed" = 1 ] || [ ` + force + ` = 1 ]; then`)
-	w(`  git -c user.name=` + quote(t.s.AgentName()) + ` -c user.email=` + quote(t.s.AgentName()+"@agents.topos.invalid") + ` commit --quiet --allow-empty -m ` + quote(msg))
+	w(`  git -c user.name=` + machine.ShellQuote(t.s.AgentName()) + ` -c user.email=` + machine.ShellQuote(t.s.AgentName()+"@agents.topos.invalid") + ` commit --quiet --allow-empty -m ` + machine.ShellQuote(msg))
 	w(`  changed=1`)
 	w(`fi`)
 	w(`git push --quiet "$url" "HEAD:refs/heads/$branch"`)
@@ -1615,7 +1615,7 @@ func (t *Tool) pushCheckout(ctx context.Context, m machine.Machine, g target, em
 // app slug, made bare when it is not there.
 func gitPlace(g target, slug string) []string {
 	if g.attached() {
-		return []string{"cd " + quote(g.dir)}
+		return []string{"cd " + machine.ShellQuote(g.dir)}
 	}
 	return []string{"export GIT_DIR=" + gitDir(slug), `if [ ! -f "$GIT_DIR/HEAD" ]; then mkdir -p "$GIT_DIR" && git init --quiet --bare; fi`}
 }
@@ -1630,11 +1630,11 @@ func (t *Tool) pushTag(ctx context.Context, m machine.Machine, g target, slug, u
 	for _, l := range gitPlace(g, slug) {
 		w(l)
 	}
-	w("url=" + quote(url))
-	w("branch=" + quote(session.Branch(t.s)))
-	w("commit=" + quote(commit))
+	w("url=" + machine.ShellQuote(url))
+	w("branch=" + machine.ShellQuote(session.Branch(t.s)))
+	w("commit=" + machine.ShellQuote(commit))
 	w(`if ! git cat-file -e "$commit^{commit}" 2>/dev/null; then git fetch --quiet "$url" "+refs/heads/$branch:refs/remotes/published"; fi`)
-	w(`git push --quiet "$url" "$commit:refs/tags/"` + quote(tag))
+	w(`git push --quiet "$url" "$commit:refs/tags/"` + machine.ShellQuote(tag))
 	if _, err := run(ctx, m, b.String()); err != nil {
 		return fmt.Errorf("the push of the tag %s failed: %w", tag, err)
 	}
@@ -1657,10 +1657,10 @@ func (t *Tool) holds(ctx context.Context, m machine.Machine, g target, slug, url
 	for _, l := range gitPlace(g, slug) {
 		w(l)
 	}
-	w("url=" + quote(url))
-	w("branch=" + quote(session.Branch(t.s)))
-	w("live=" + quote(live))
-	w("commit=" + quote(commit))
+	w("url=" + machine.ShellQuote(url))
+	w("branch=" + machine.ShellQuote(session.Branch(t.s)))
+	w("live=" + machine.ShellQuote(live))
+	w("commit=" + machine.ShellQuote(commit))
 	w(`git cat-file -e "$commit^{commit}" 2>/dev/null || git fetch --quiet "$url" "+refs/heads/$branch:refs/remotes/published"`)
 	// The tags by refspec, so a repository whose HEAD names no branch, as
 	// an app's that only sessions pushed to, still answers.
@@ -1837,9 +1837,6 @@ func (t *Tool) logTail(ctx context.Context, a hostApp, id string) string {
 	}
 	return strings.Join(lines, "\n")
 }
-
-// quote is s as one word of the shell.
-func quote(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'" }
 
 // lastLine is the last line of s that holds anything.
 func lastLine(s string) string {
