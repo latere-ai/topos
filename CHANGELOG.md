@@ -10,6 +10,8 @@ committed: the commit log already holds that.
 
 ## Unreleased
 
+## v0.73.0 - 2026-12-22
+
 ### Removed
 
 - **`TOPOS_DECISIONS_SHADOW` is no longer read.** Set `TOPOS_DECISIONS_MODE=shadow` in its place: an installation that sets only the old name decides in the default mode, `decide`.
