@@ -220,9 +220,9 @@ a field the server cannot read."), as every malformed confirmation is.
 The fields hold no text. The server records them on the event as sent;
 `sender`, `decision`, `note` and `remember` are unchanged.
 
-**Order of releases.** `POST /v1/sessions/{id}/events` decodes a
-confirmation strictly, so a server that predates this spec refuses the
-new fields. A client sends them only to a server whose
+**Older servers.** `POST /v1/sessions/{id}/events` decodes a
+confirmation strictly, so a server before v0.69.0 refuses the four
+fields. A client sends them only to a server whose
 `GET /v1/openapi.yaml` lists `answer_ms` in
 `Event.user.tool_confirmation`; a client that gets `invalid_request` for
 a confirmation that carried them sends it once more without them.
