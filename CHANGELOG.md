@@ -13,6 +13,7 @@ committed: the commit log already holds that.
 ### Removed
 
 - **`TOPOS_DECISIONS_SHADOW` is no longer read.** Set `TOPOS_DECISIONS_MODE=shadow` in its place: an installation that sets only the old name decides in the default mode, `decide`.
+- **The `agent` tool no longer takes `budget`.** Nothing read it. A call that still sends it is answered `invalid_input`.
 
 ### Fixed
 
@@ -33,6 +34,26 @@ committed: the commit log already holds that.
 - **A publish waits through a restart of the app host.** One read that failed while a build or a release was waited for told the person that the publish had failed, though the app went live a minute later. The wait now goes on, and gives up after ten failed reads in a row.
 - **A release that a newer one overtook is not reported as live.** When two sessions release the same app at nearly the same time, the one whose version never went live now says so.
 - **Deleting an agent looks for its sessions again as it deletes.** The delete looked once, and removed the agent a moment later, so a session created between the two was left without its agent. Such a delete is now refused, as it is for any agent that has sessions.
+- **A message sent while a call's result is being saved no longer stops the turn.** The result is kept, and the message is read next.
+- **A session that stopped between a step and the answer of a call it refused goes on.** It failed at every later message before. Sessions already in that state work again.
+- **A command that leaves a process running returns as soon as its shell exits.** A command that starts a daemon comes back with its output and its final directory, and no longer waits for the daemon.
+- **Stop reaches a call that a person approved, and a summary of the conversation.** So does a message sent to be read now, for an approved call. No call that had not started runs after a Stop.
+- **`grep` matches `^` and `$` at line starts and ends in every output mode.** It also no longer waits on a named pipe, and reads a binary file no further than its start.
+- **A permission pattern reads every line of a command.** An `always_confirm` pattern asks when any line of the command is on the list. An `always_allow` or remembered pattern still allows one line only.
+- **A path pattern matches the file a call names, however the path is written.** `write(src/**)` covers `./src/a.go` and the absolute path of the same file, and an absolute pattern matches the absolute path.
+- **A summary cut off at the output limit no longer replaces the conversation.** It is asked for again at the model's own limit, which costs one more request.
+- **`topos rewind` removes every file the turn added.** Files with names outside ASCII, and files in a subdirectory of a checkout, stayed behind.
+- **Files that an approved command made are in the session's saved copy.** The copy of the working folder at the end of that turn holds them.
+- **An answer that went on past the output limit is kept whole.** A subagent's answer, and the one `topos run` prints, hold every part of it.
+- **A call to an MCP server returns when its answer arrives.** It waited for the end of the stream when the server kept that open.
+- **An image no model provider takes no longer fails every request after it.** An SVG, or an image over 5 MiB, is named in the tool's result in its place. Sessions that already hold one work again.
+- **Two messages of one step to the same subagent run one after the other.** Each gets its own answer.
+- **Calls of a model that repeats its call ids each show their own result.**
+- **A write to a symbolic link changes the file it names and keeps the link.** This holds for local sessions and for a remote runner. A link that leads outside the working directory or to a credential file is refused.
+- **A local session stays readable after a write to its log failed,** as on a full disk.
+- **A subagent's worktree is committed, and `end` is kept, after a pause or a restart of the runner.** A subagent refused because too many run leaves no worktree or branch behind.
+- **A model request that brings nothing for ten minutes is given up and sent again.** A provider that had already streamed part of an answer may charge for both.
+- **A token issuer that is slow or down no longer holds up requests.** Tokens are checked with the keys at hand while they are fetched again, and a token signed with a new key waits for that fetch and is accepted.
 
 ## v0.72.1 - 2026-12-11
 
