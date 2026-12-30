@@ -10,6 +10,8 @@ committed: the commit log already holds that.
 
 ## Unreleased
 
+## v0.73.1 - 2026-12-31
+
 ### Fixed
 
 - **Sessions are kept on Windows.** The store in a folder could not be opened there, so nothing that uses it could begin: it wrote each folder through to the disk, which Windows refuses. The files themselves are still written through.
