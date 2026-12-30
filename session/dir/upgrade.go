@@ -85,7 +85,7 @@ func (s *Store) lockedRewrite(id, what string, fn func() error) (err error) {
 // renameSubagentsOf rewrites one session's log under its lock.
 func (s *Store) renameSubagentsOf(id string) error {
 	path := s.eventsPath(id)
-	b, err := os.ReadFile(path)
+	b, err := readFile(path)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil
 	}
@@ -98,7 +98,7 @@ func (s *Store) renameSubagentsOf(id string) error {
 	return s.lockedRewrite(id, "rename the subagent events of", func() error {
 		// The log is read again under the lock, so no append lands
 		// between the read and the replace.
-		b, err := os.ReadFile(path)
+		b, err := readFile(path)
 		if err != nil {
 			return fmt.Errorf("dir: read the events of %s: %w", id, err)
 		}

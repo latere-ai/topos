@@ -106,7 +106,7 @@ func scanLog(r io.Reader) (logScan, error) {
 
 // readLog scans the events file at path.
 func readLog(path string) (s logScan, err error) {
-	f, err := os.Open(path)
+	f, err := openFile(path)
 	if err != nil {
 		return logScan{}, fmt.Errorf("dir: open events: %w", err)
 	}
@@ -127,7 +127,7 @@ func closeInto(err *error, c io.Closer) {
 // read costs the tail, not the log. The scan starts after a line that
 // closes a batch at or below after, so it never begins inside a batch.
 func tailAfter(path string, after uint64) (evs []session.Event, err error) {
-	f, err := os.Open(path)
+	f, err := openFile(path)
 	if err != nil {
 		return nil, fmt.Errorf("dir: open events: %w", err)
 	}
@@ -277,10 +277,26 @@ func writeFileAtomic(path string, b []byte) error {
 	if err := f.Close(); err != nil {
 		return fail(fmt.Errorf("dir: close %s: %w", filepath.Base(path), err))
 	}
-	if err := os.Rename(tmp, path); err != nil {
+	if err := rename(tmp, path); err != nil {
 		return fail(fmt.Errorf("dir: rename %s: %w", filepath.Base(path), err))
 	}
 	return syncDir(dir)
+}
+
+// rename moves a file or a directory, also over a file.
+func rename(from, to string) error {
+	_, err := whenFree(func() (struct{}, error) { return struct{}{}, os.Rename(from, to) })
+	return err
+}
+
+// openFile opens a file that writeFileAtomic replaces, for reading.
+func openFile(path string) (*os.File, error) {
+	return whenFree(func() (*os.File, error) { return os.Open(path) })
+}
+
+// readFile reads a file that writeFileAtomic replaces.
+func readFile(path string) ([]byte, error) {
+	return whenFree(func() ([]byte, error) { return os.ReadFile(path) })
 }
 
 // syncDir makes the directory's entries durable.

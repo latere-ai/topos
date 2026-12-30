@@ -200,7 +200,7 @@ func (s *Store) Create(ctx context.Context, sess session.Session, blobs map[sess
 		}
 	}
 	hook("create.written")
-	if err := os.Rename(tmp, final); err != nil {
+	if err := rename(tmp, final); err != nil {
 		if errors.Is(err, fs.ErrExist) || errors.Is(err, errNotEmpty) {
 			return fmt.Errorf("%w: %s", session.ErrExists, sess.ID)
 		}
@@ -216,7 +216,7 @@ func (s *Store) Get(ctx context.Context, id string) (session.Session, error) {
 	if err := session.CheckID(session.PrefixSession, id); err != nil {
 		return session.Session{}, err
 	}
-	b, err := os.ReadFile(s.headerPath(id))
+	b, err := readFile(s.headerPath(id))
 	if err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
 			return session.Session{}, fmt.Errorf("%w: %s", session.ErrNotFound, id)
@@ -482,7 +482,7 @@ type tailReader struct {
 }
 
 func (r *tailReader) read() (evs []session.Event, err error) {
-	f, err := os.Open(r.path)
+	f, err := openFile(r.path)
 	if err != nil {
 		return nil, err
 	}
@@ -631,7 +631,7 @@ func (s *Store) Redact(ctx context.Context, id, eventID string, by session.Sende
 	})
 }
 
-func (s *Store) Delete(ctx context.Context, id string) (err error) {
+func (s *Store) Delete(ctx context.Context, id string) error {
 	if err := s.exists(id); err != nil {
 		return err
 	}
@@ -645,22 +645,35 @@ func (s *Store) Delete(ctx context.Context, id string) (err error) {
 	if err != nil {
 		return err
 	}
-	defer closeInto(&err, f)
 	ok, err := tryLock(f)
 	if err != nil {
-		return err
+		return errors.Join(err, f.Close())
 	}
 	if !ok {
-		return &session.LockedError{Holder: readHolder(f)}
+		h := readHolder(f)
+		return errors.Join(&session.LockedError{Holder: h}, f.Close())
+	}
+	unlocked := false
+	letGo := func() error {
+		if unlocked {
+			return nil
+		}
+		unlocked = true
+		return errors.Join(unlock(f), f.Close())
+	}
+	// The lock file is in the directory, which Windows does not move while
+	// the file is open. Whoever takes the lock in between has it open as
+	// well, so the rename is refused and the session stays.
+	if !movesOpen {
+		if err := letGo(); err != nil {
+			return err
+		}
 	}
 	gone := filepath.Join(s.root, "."+id+"."+session.NewID("")+".deleting")
-	if err := os.Rename(s.dir(id), gone); err != nil {
-		return errors.Join(fmt.Errorf("dir: delete %s: %w", id, err), unlock(f))
+	if err := rename(s.dir(id), gone); err != nil {
+		return errors.Join(fmt.Errorf("dir: delete %s: %w", id, err), letGo())
 	}
-	if err := syncDir(s.root); err != nil {
-		return errors.Join(err, unlock(f))
-	}
-	if err := unlock(f); err != nil {
+	if err := errors.Join(syncDir(s.root), letGo()); err != nil {
 		return err
 	}
 	if err := os.RemoveAll(gone); err != nil {
@@ -765,7 +778,7 @@ func (s *Store) recover(id string) (session.Session, error) {
 	if err := session.CheckSequence(events, 1); err != nil {
 		return session.Session{}, err
 	}
-	b, err := os.ReadFile(s.headerPath(id))
+	b, err := readFile(s.headerPath(id))
 	if err != nil {
 		return session.Session{}, fmt.Errorf("dir: read session %s: %w", id, err)
 	}

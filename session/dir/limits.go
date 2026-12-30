@@ -10,7 +10,6 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
-	"os"
 
 	"latere.ai/x/topos/manifest"
 	"latere.ai/x/topos/session"
@@ -81,7 +80,7 @@ func (s *Store) renameAgentOf(ctx context.Context, id string, renamed map[sessio
 
 // header reads a session's header as its file holds it.
 func (s *Store) header(id string) (session.Session, error) {
-	b, err := os.ReadFile(s.headerPath(id))
+	b, err := readFile(s.headerPath(id))
 	if err != nil {
 		return session.Session{}, fmt.Errorf("dir: read session %s: %w", id, err)
 	}
