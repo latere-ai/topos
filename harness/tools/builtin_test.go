@@ -10,6 +10,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"latere.ai/x/topos/machine"
 )
 
 func TestBuiltinsFollowTheTable(t *testing.T) {
@@ -107,5 +109,34 @@ func TestBuiltinsDecodeTheirInput(t *testing.T) {
 	res = run(ctx, t, builtinTool(t, NameGlob), f.h, State{}, ``)
 	if res.Outcome != OutcomeError || !strings.HasPrefix(text(res), "The search failed: ") {
 		t.Fatalf("empty input %s %q", res.Outcome, text(res))
+	}
+}
+
+type inFolder struct {
+	machine.Machine
+	workdir string
+}
+
+func (m inFolder) Info() machine.Info { return machine.Info{Workdir: m.workdir} }
+
+func TestEachSpellingOfAPathIsOneFile(t *testing.T) {
+	for _, tc := range []struct{ workdir, path, want string }{
+		{"/work", "a/b.txt", "/work/a/b.txt"},
+		{"/work", "/work/../c.txt", "/c.txt"},
+		{"/work", "C:/a.txt", "/work/C:/a.txt"},
+		{"/work", `a\b.txt`, `/work/a\b.txt`},
+		{"/work", "/c/a.txt", "/c/a.txt"},
+		{`C:\work`, "a/b.txt", "C:/work/a/b.txt"},
+		{`C:\work`, `a\..\b.txt`, "C:/work/b.txt"},
+		{`C:\work`, `C:\work\a.txt`, "C:/work/a.txt"},
+		{`C:\work`, "c:/work/./a.txt", "C:/work/a.txt"},
+		{`C:\work`, "/c/work/a.txt", "C:/work/a.txt"},
+		{`C:\work`, "/d", "D:/"},
+		{`C:\work`, "/memory/a.md", "/memory/a.md"},
+		{`C:\work`, ".", "C:/work"},
+	} {
+		if got := resolve(inFolder{workdir: tc.workdir}, tc.path); got != tc.want {
+			t.Errorf("%q in %q is %q, want %q", tc.path, tc.workdir, got, tc.want)
+		}
 	}
 }

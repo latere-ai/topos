@@ -250,13 +250,32 @@ func memoryFailure(err error) bool {
 }
 
 // resolve makes p a clean absolute machine path: a relative path resolves
-// against the machine's working directory, an absolute one is kept.
+// against the machine's working directory, an absolute one is kept. On a
+// Windows machine one file has several spellings, C:\a, C:/a and the /c/a
+// that a shell there prints, and all of them become C:/a.
 func resolve(m machine.Machine, p string) string {
+	workdir := m.Info().Workdir
+	if onDrive(workdir) {
+		workdir, p = strings.ReplaceAll(workdir, `\`, "/"), strings.ReplaceAll(p, `\`, "/")
+		if len(p) >= 2 && p[0] == '/' && isLetter(p[1]) && (len(p) == 2 || p[2] == '/') {
+			p = p[1:2] + ":/" + p[2:]
+		}
+		if onDrive(p) {
+			return strings.ToUpper(p[:1]) + ":" + path.Clean(p[2:])
+		}
+	}
 	if !path.IsAbs(p) {
-		p = path.Join(m.Info().Workdir, p)
+		p = path.Join(workdir, p)
 	}
 	return path.Clean(p)
 }
+
+// onDrive reports whether p is an absolute path of Windows, C:\ or C:/.
+func onDrive(p string) bool {
+	return len(p) >= 3 && isLetter(p[0]) && p[1] == ':' && (p[2] == '\\' || p[2] == '/')
+}
+
+func isLetter(c byte) bool { return 'a' <= c|0x20 && c|0x20 <= 'z' }
 
 // digest is the hex SHA-256 of b, the hash the current-content rule
 // compares.

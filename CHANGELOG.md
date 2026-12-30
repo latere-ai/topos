@@ -13,6 +13,7 @@ committed: the commit log already holds that.
 ### Fixed
 
 - **Sessions are kept on Windows.** The store in a folder could not be opened there, so nothing that uses it could begin: it wrote each folder through to the disk, which Windows refuses. The files themselves are still written through.
+- **The file tools take the paths of Windows.** `C:\src\a.go`, `C:/src/a.go` and the `/c/src/a.go` that a shell there prints name the same file. A path with a drive counted as one in the working directory, so a file that `grep` had found could not be read.
 
 ## v0.73.0 - 2026-12-22
 
