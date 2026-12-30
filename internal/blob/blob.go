@@ -19,6 +19,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"runtime"
 	"strings"
 
 	"latere.ai/x/pkg/s3"
@@ -184,7 +185,14 @@ func removeIfThere(p string) error {
 	return nil
 }
 
+// syncDir makes a directory's entries durable.
+// Windows writes only a file through to the disk and refuses a folder with
+// "Access is denied". NTFS keeps a rename in its own journal, so nothing is
+// done there.
 func syncDir(dir string) error {
+	if runtime.GOOS == "windows" {
+		return nil
+	}
 	f, err := os.Open(dir)
 	if err != nil {
 		return fmt.Errorf("blob: open %s: %w", dir, err)

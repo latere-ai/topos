@@ -38,6 +38,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -567,7 +568,13 @@ func write(path string, v any) error {
 }
 
 // syncDir makes a directory's entries durable.
+// Windows writes only a file through to the disk and refuses a folder with
+// "Access is denied". NTFS keeps a rename in its own journal, so nothing is
+// done there.
 func syncDir(dir string) error {
+	if runtime.GOOS == "windows" {
+		return nil
+	}
 	d, err := os.Open(dir)
 	if err != nil {
 		return fmt.Errorf("dir: open directory: %w", err)

@@ -11,6 +11,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 
 	"latere.ai/x/topos/session"
 )
@@ -283,7 +284,13 @@ func writeFileAtomic(path string, b []byte) error {
 }
 
 // syncDir makes the directory's entries durable.
+// Windows writes only a file through to the disk and refuses a folder with
+// "Access is denied". NTFS keeps a rename in its own journal, so nothing is
+// done there.
 func syncDir(dir string) error {
+	if runtime.GOOS == "windows" {
+		return nil
+	}
 	d, err := os.Open(dir)
 	if err != nil {
 		return fmt.Errorf("dir: open directory: %w", err)
