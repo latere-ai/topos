@@ -162,8 +162,8 @@ gopkg.in/check.v1 v0.0.0-20161208181325-20d25e280405/go.mod h1:Co6ibVJAznAaIkqp8
 gopkg.in/yaml.v3 v3.0.0-20200313102051-9f266ea9e77c/go.mod h1:K4uyk7z7BCEPqu6E+C64Yfv1cQ7kz7rIZviUmN+EgEM=
 latere.ai/x/cella v0.22.6 h1:qENWb9ZzTfsG/UUjF3yDMa1nmUxtca4u/jAhHSH/Mig=
 latere.ai/x/cella v0.22.6/go.mod h1:AydMwbzzhK3Y/ftZ+rqfhve98/9oKsXLdOsVhmuwfUA=
-latere.ai/x/ci-gate v0.73.0 h1:KywD8d0+9tY6bTC/cZB6XMtcS/qiHvBVtHkFCIJVY/M=
-latere.ai/x/ci-gate v0.73.0/go.mod h1:WPzKUtjLULX9rZRm9uMGw/vAPR+Oobg6Z18OJidZt1A=
+latere.ai/x/ci-gate v0.74.0 h1:KnI75qmbpCIbAKaVJTWzhrZqVnFLfXhj5z49qEzgeRw=
+latere.ai/x/ci-gate v0.74.0/go.mod h1:WPzKUtjLULX9rZRm9uMGw/vAPR+Oobg6Z18OJidZt1A=
 latere.ai/x/pkg v0.120.0 h1:NQLzajEg/4hAVjGUUAy6vbucoUgPJhCpPObfdM9hy2E=
 latere.ai/x/pkg v0.120.0/go.mod h1:p2LD4IuDPvQV+5Vyj8ZhkocHrvkJ7JbLIcDciP8wC54=
 latere.ai/x/sdk-go v0.34.0 h1:CevYbtHU58lTW54JhlvhRi9umCdhKVZEWXkkzlW2hgA=
