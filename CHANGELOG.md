@@ -10,6 +10,8 @@ committed: the commit log already holds that.
 
 ## Unreleased
 
+## v0.73.2 - 2027-01-03
+
 ### Changed
 
 - Built with `latere.ai/x/sdk-go` v0.34.0, which sends no token, code or
