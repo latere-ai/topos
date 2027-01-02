@@ -10,6 +10,13 @@ committed: the commit log already holds that.
 
 ## Unreleased
 
+### Changed
+
+- Built with OpenTelemetry v1.48.0, which fixes GHSA-g3pw-h497-xqr9,
+  GHSA-49pp-h3pg-v763 and GHSA-fjhj-hvgg-j937: a malformed exporter header
+  could put a credential into the log, one bad entry could lose others of the
+  same batch, and retries could block an export.
+
 ## v0.73.1 - 2026-12-31
 
 ### Fixed
