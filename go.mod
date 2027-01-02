@@ -16,7 +16,7 @@ require (
 	golang.org/x/sys v0.50.0
 	latere.ai/x/cella v0.22.6
 	latere.ai/x/pkg v0.120.0
-	latere.ai/x/sdk-go v0.33.0
+	latere.ai/x/sdk-go v0.34.0
 )
 
 require (

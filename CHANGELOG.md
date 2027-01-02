@@ -12,6 +12,8 @@ committed: the commit log already holds that.
 
 ### Changed
 
+- Built with `latere.ai/x/sdk-go` v0.34.0, which sends no token, code or
+  credential through a redirect and refuses a path segment of `.` or `..`.
 - Built with OpenTelemetry v1.48.0, which fixes GHSA-g3pw-h497-xqr9,
   GHSA-49pp-h3pg-v763 and GHSA-fjhj-hvgg-j937: a malformed exporter header
   could put a credential into the log, one bad entry could lose others of the
